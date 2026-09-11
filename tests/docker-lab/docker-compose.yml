@@ -1,0 +1,35 @@
+services:
+  fwbull-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: fwbull-server
+    hostname: fwbull-server
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    networks:
+      fwbull-net:
+        ipv4_address: 172.28.0.10
+    volumes:
+      - ../../target/release/fwbull:/usr/local/sbin/fwbull:ro
+      - ./server-config.toml:/etc/fwbull/fwbull.toml:ro
+
+  fwbull-client:
+    build:
+      context: .
+      dockerfile: Dockerfile.client
+    container_name: fwbull-client
+    hostname: fwbull-client
+    networks:
+      fwbull-net:
+        ipv4_address: 172.28.0.100
+    depends_on:
+      - fwbull-server
+
+networks:
+  fwbull-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

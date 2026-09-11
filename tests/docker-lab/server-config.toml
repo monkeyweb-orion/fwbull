@@ -1,0 +1,48 @@
+# Server configuration for Docker test lab
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-drop: "
+
+[ports]
+# Allow port 22 (SSH) and 80 (HTTP). Port 8080 is intentionally NOT listed (blocked).
+tcp_in = [22, 80]
+tcp_out = [22, 53, 80, 443]
+udp_in = [53]
+udp_out = [53, 123]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = false
+
+[lists]
+allow_ips = []
+deny_ips = []
+ignore_ips = ["127.0.0.1/32"]
+
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 3
+failure_window_secs = 60
+temp_ban_secs = 30
+perm_block_enabled = false
+
+[portscan]
+enabled = true
+max_scans = 2
+scan_window_secs = 30
+temp_ban_secs = 30
+log_prefix = "fwbull-scan: "
+
+[synflood]
+enabled = false
+
+[connlimit]
+enabled = false
+
+[portflood]
+enabled = false

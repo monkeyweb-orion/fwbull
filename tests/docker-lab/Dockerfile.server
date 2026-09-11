@@ -1,0 +1,36 @@
+FROM debian:12-slim
+
+# Install system utilities, nftables, ssh, rsyslog, nginx, iproute2
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    nftables \
+    iproute2 \
+    iptables \
+    procps \
+    openssh-server \
+    rsyslog \
+    nginx \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Configure SSH
+RUN mkdir -p /var/run/sshd && \
+    echo 'root:rootpassword' | chpasswd && \
+    sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config && \
+    sed -i 's/#PasswordAuthentication yes/PasswordAuthentication yes/' /etc/ssh/sshd_config
+
+# Setup default index page on port 80 and port 8080 for testing
+RUN mkdir -p /var/www/html && \
+    echo "<h1>fwbull Protected HTTP Server</h1>" > /var/www/html/index.html && \
+    echo "server { listen 8080; root /var/www/html; index index.html; }" > /etc/nginx/sites-available/port8080.conf && \
+    ln -s /etc/nginx/sites-available/port8080.conf /etc/nginx/sites-enabled/
+
+# Copy entrypoint
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+WORKDIR /etc/fwbull
+
+EXPOSE 22 80 8080
+
+CMD ["/entrypoint.sh"]

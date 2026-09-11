@@ -1,0 +1,63 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "fwbull",
+    author = "fwbull team",
+    version = "0.1.0",
+    about = "High-performance, resource-efficient host firewall for Linux using nftables"
+)]
+pub struct Cli {
+    /// Path to configuration file (default: /etc/fwbull/fwbull.toml or ./fwbull.toml)
+    #[arg(short, long, value_name = "FILE")]
+    pub config: Option<PathBuf>,
+
+    /// Quick flag to permanently deny an IP (e.g. -d 192.0.2.1 [comment])
+    #[arg(short = 'd', long = "deny", value_names = &["IP", "COMMENT"], num_args = 1..=2)]
+    pub deny: Option<Vec<String>>,
+
+    /// Quick flag to allow an IP (e.g. -a 192.0.2.1 [comment])
+    #[arg(short = 'a', long = "allow", value_names = &["IP", "COMMENT"], num_args = 1..=2)]
+    pub allow: Option<Vec<String>>,
+
+    /// Quick flag to temporarily deny an IP (e.g. -t 192.0.2.1 3600 [comment])
+    #[arg(short = 't', long = "temp-deny", value_names = &["IP", "SECONDS", "COMMENT"], num_args = 2..=3)]
+    pub temp_deny: Option<Vec<String>>,
+
+    /// Quick flag to remove an IP from allow/deny lists (e.g. -r 192.0.2.1)
+    #[arg(short = 'r', long = "remove", value_name = "IP")]
+    pub remove: Option<String>,
+
+    /// Check status of firewall rules
+    #[arg(short = 's', long = "status")]
+    pub status: bool,
+
+    #[command(subcommand)]
+    pub command: Option<Commands>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Commands {
+    /// Start or reload firewall rules
+    Start {
+        /// Force disable testing mode even if configured in TOML
+        #[arg(long)]
+        force: bool,
+    },
+    /// Stop firewall and flush the fwbull table
+    Stop,
+    /// Restart firewall rules
+    Restart,
+    /// Display active status and ruleset summary
+    Status,
+    /// List active elements in allow and deny sets
+    List,
+    /// Audit listening ports & processes vs firewall rules coverage
+    #[command(alias = "check-ports")]
+    Audit,
+    /// Test and display generated nftables ruleset without applying
+    DryRun,
+    /// Run as a daemon (monitoring testing mode rollback and timers)
+    Daemon,
+}

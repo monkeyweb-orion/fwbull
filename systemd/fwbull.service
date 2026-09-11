@@ -1,0 +1,18 @@
+[Unit]
+Description=fwbull Host Security Firewall & LFD Daemon
+Documentation=https://github.com/fwbull/fwbull
+After=network.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/fwbull daemon
+ExecReload=/usr/local/sbin/fwbull restart
+ExecStop=/usr/local/sbin/fwbull stop
+Restart=always
+RestartSec=5s
+LimitNOFILE=65535
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

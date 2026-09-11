@@ -1,0 +1,194 @@
+use anyhow::{bail, Context, Result};
+use async_trait::async_trait;
+use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub status_code: Option<i32>,
+}
+
+#[async_trait]
+pub trait FirewallBackend: Send + Sync {
+    async fn apply_ruleset(&self, ruleset: &str) -> Result<CommandOutput>;
+    async fn delete_table(&self, family: &str, table_name: &str) -> Result<CommandOutput>;
+    async fn table_exists(&self, family: &str, table_name: &str) -> Result<bool>;
+    async fn add_set_element(
+        &self,
+        family: &str,
+        table_name: &str,
+        set_name: &str,
+        element: &str,
+        timeout_secs: Option<u64>,
+        comment: Option<&str>,
+    ) -> Result<CommandOutput>;
+    async fn delete_set_element(
+        &self,
+        family: &str,
+        table_name: &str,
+        set_name: &str,
+        element: &str,
+    ) -> Result<CommandOutput>;
+    async fn list_set(
+        &self,
+        family: &str,
+        table_name: &str,
+        set_name: &str,
+    ) -> Result<Vec<String>>;
+}
+
+#[derive(Debug, Clone)]
+pub struct NftablesBackend;
+
+impl NftablesBackend {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for NftablesBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl FirewallBackend for NftablesBackend {
+    async fn apply_ruleset(&self, ruleset: &str) -> Result<CommandOutput> {
+        let mut child = Command::new("nft")
+            .arg("-f")
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("Failed to spawn 'nft' binary. Make sure nftables is installed.")?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(ruleset.as_bytes())
+                .await
+                .context("Failed to write ruleset to nft stdin")?;
+        }
+
+        let output = child.wait_with_output().await.context("Failed to wait on 'nft'")?;
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+
+        Ok(CommandOutput {
+            success: output.status.success(),
+            stdout,
+            stderr,
+            status_code: output.status.code(),
+        })
+    }
+
+    async fn delete_table(&self, family: &str, table_name: &str) -> Result<CommandOutput> {
+        let output = Command::new("nft")
+            .args(["delete", "table", family, table_name])
+            .output()
+            .await
+            .context("Failed to execute 'nft delete table'")?;
+
+        Ok(CommandOutput {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            status_code: output.status.code(),
+        })
+    }
+
+    async fn table_exists(&self, family: &str, table_name: &str) -> Result<bool> {
+        let output = Command::new("nft")
+            .args(["list", "table", family, table_name])
+            .output()
+            .await
+            .context("Failed to execute 'nft list table'")?;
+
+        Ok(output.status.success())
+    }
+
+    async fn add_set_element(
+        &self,
+        family: &str,
+        table_name: &str,
+        set_name: &str,
+        element: &str,
+        timeout_secs: Option<u64>,
+        comment: Option<&str>,
+    ) -> Result<CommandOutput> {
+        let mut elem_clause = element.to_string();
+        if let Some(t) = timeout_secs {
+            elem_clause.push_str(&format!(" timeout {}s", t));
+        }
+        if let Some(c) = comment {
+            elem_clause.push_str(&format!(" comment \"{}\"", c));
+        }
+
+        let cmd_arg = format!("add element {} {} {} {{ {} }}", family, table_name, set_name, elem_clause);
+        let output = Command::new("nft")
+            .args(["-e", &cmd_arg])
+            .output()
+            .await
+            .context("Failed to execute 'nft add element'")?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            bail!("Failed to add element to set: {}", stderr);
+        }
+
+        Ok(CommandOutput {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            status_code: output.status.code(),
+        })
+    }
+
+    async fn delete_set_element(
+        &self,
+        family: &str,
+        table_name: &str,
+        set_name: &str,
+        element: &str,
+    ) -> Result<CommandOutput> {
+        let cmd_arg = format!("delete element {} {} {} {{ {} }}", family, table_name, set_name, element);
+        let output = Command::new("nft")
+            .args(["-e", &cmd_arg])
+            .output()
+            .await
+            .context("Failed to execute 'nft delete element'")?;
+
+        Ok(CommandOutput {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            status_code: output.status.code(),
+        })
+    }
+
+    async fn list_set(
+        &self,
+        family: &str,
+        table_name: &str,
+        set_name: &str,
+    ) -> Result<Vec<String>> {
+        let output = Command::new("nft")
+            .args(["-j", "list", "set", family, table_name, set_name])
+            .output()
+            .await
+            .context("Failed to execute 'nft list set'")?;
+
+        if !output.status.success() {
+            return Ok(Vec::new());
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // Quick extraction or return raw elements
+        Ok(vec![stdout.to_string()])
+    }
+}

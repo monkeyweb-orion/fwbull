@@ -1,0 +1,81 @@
+# Configuration for fwbull firewall
+
+[general]
+# Testing mode rolls back firewall rules after 300s to prevent SSH lockouts
+testing_mode = true
+testing_timeout_secs = 300
+log_dropped_packets = true
+log_prefix = "fwbull-drop: "
+
+[ports]
+# Ports to allow inbound (e.g. 22 for SSH, 80 for HTTP, 443 for HTTPS)
+tcp_in = [22, 80, 443]
+
+# Outbound allowed ports
+tcp_out = [22, 53, 80, 443]
+
+# Inbound/Outbound UDP ports
+udp_in = [53]
+udp_out = [53, 123]
+
+# Ping (ICMP)
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = true
+
+[lists]
+allow_ips = []
+deny_ips = []
+# IPs and subnets that LFD and portscan must NEVER ban (e.g. admin IP, monitoring)
+ignore_ips = ["127.0.0.1/32", "::1/128"]
+# allow_file = "/etc/fwbull/allow.list"
+# deny_file = "/etc/fwbull/deny.list"
+# ignore_file = "/etc/fwbull/ignore.list"
+
+[lfd]
+# Enable Login Failure Daemon
+enabled = true
+
+# Maximum failed login attempts before temporary ban
+max_failures = 5
+
+# Sliding time window in seconds to count failures (300s = 5m)
+failure_window_secs = 300
+
+# Duration of temporary ban in seconds (3600s = 1 hour)
+temp_ban_secs = 3600
+
+# Promote repeated offenders to permanent ban
+perm_block_enabled = true
+perm_block_count = 4
+perm_block_window_secs = 86400
+
+[portscan]
+# Port Scan Detection (Port Tracking)
+enabled = true
+max_scans = 3
+scan_window_secs = 60
+temp_ban_secs = 7200
+log_prefix = "fwbull-scan: "
+
+[synflood]
+# SYN Flood mitigation (rate limit on TCP SYN packets)
+enabled = false
+rate = "100/second"
+burst = 150
+
+[connlimit]
+# Limit maximum concurrent TCP connections per IP
+enabled = false
+ports = [80, 443]
+max_connections = 30
+
+[portflood]
+# Limit rate of new connections per IP on sensitive ports
+enabled = false
+ports = [22]
+max_hits = 5
+window_secs = 300
