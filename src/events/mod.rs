@@ -54,6 +54,33 @@ pub enum SecurityEvent {
         reason: String,
         timestamp: u64,
     },
+    ProcessAlert {
+        pid: u32,
+        name: String,
+        exe_path: String,
+        username: String,
+        runtime_secs: u64,
+        rss_mb: u64,
+        reason: String,
+        killed: bool,
+        timestamp: u64,
+    },
+    ClusterSync {
+        node_id: String,
+        target_ip: IpAddr,
+        sync_action: String,
+        timestamp: u64,
+    },
+    PortKnock {
+        ip: IpAddr,
+        service: String,
+        target_port: u16,
+        step: usize,
+        total_steps: usize,
+        completed: bool,
+        duration_secs: u64,
+        timestamp: u64,
+    },
 }
 
 impl SecurityEvent {
@@ -62,6 +89,40 @@ impl SecurityEvent {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
+    }
+
+    pub fn cluster_sync(
+        node_id: impl Into<String>,
+        target_ip: IpAddr,
+        sync_action: impl Into<String>,
+    ) -> Self {
+        Self::ClusterSync {
+            node_id: node_id.into(),
+            target_ip,
+            sync_action: sync_action.into(),
+            timestamp: Self::current_timestamp(),
+        }
+    }
+
+    pub fn port_knock(
+        ip: IpAddr,
+        service: impl Into<String>,
+        target_port: u16,
+        step: usize,
+        total_steps: usize,
+        completed: bool,
+        duration_secs: u64,
+    ) -> Self {
+        Self::PortKnock {
+            ip,
+            service: service.into(),
+            target_port,
+            step,
+            total_steps,
+            completed,
+            duration_secs,
+            timestamp: Self::current_timestamp(),
+        }
     }
 
     pub fn exploit_detected(
@@ -75,6 +136,29 @@ impl SecurityEvent {
             file_type: file_type.into(),
             quarantined,
             reason: reason.into(),
+            timestamp: Self::current_timestamp(),
+        }
+    }
+
+    pub fn process_alert(
+        pid: u32,
+        name: impl Into<String>,
+        exe_path: impl Into<String>,
+        username: impl Into<String>,
+        runtime_secs: u64,
+        rss_mb: u64,
+        reason: impl Into<String>,
+        killed: bool,
+    ) -> Self {
+        Self::ProcessAlert {
+            pid,
+            name: name.into(),
+            exe_path: exe_path.into(),
+            username: username.into(),
+            runtime_secs,
+            rss_mb,
+            reason: reason.into(),
+            killed,
             timestamp: Self::current_timestamp(),
         }
     }
@@ -162,6 +246,9 @@ impl SecurityEvent {
             Self::Portscan { .. } => "portscan",
             Self::DynDnsUpdated { .. } => "dyndns_updated",
             Self::ExploitDetected { .. } => "exploit_detected",
+            Self::ProcessAlert { .. } => "process_alert",
+            Self::ClusterSync { .. } => "cluster_sync",
+            Self::PortKnock { .. } => "port_knock",
         }
     }
 
@@ -170,8 +257,12 @@ impl SecurityEvent {
             Self::TempBan { ip, .. }
             | Self::PermanentBan { ip, .. }
             | Self::Unban { ip, .. }
-            | Self::Portscan { ip, .. } => Some(*ip),
-            Self::DynDnsUpdated { .. } | Self::ExploitDetected { .. } => None,
+            | Self::Portscan { ip, .. }
+            | Self::PortKnock { ip, .. } => Some(*ip),
+            Self::ClusterSync { target_ip, .. } => Some(*target_ip),
+            Self::DynDnsUpdated { .. }
+            | Self::ExploitDetected { .. }
+            | Self::ProcessAlert { .. } => None,
         }
     }
 
@@ -181,8 +272,11 @@ impl SecurityEvent {
             | Self::PermanentBan { reason, .. }
             | Self::Unban { reason, .. }
             | Self::Portscan { reason, .. }
-            | Self::ExploitDetected { reason, .. } => reason,
+            | Self::ExploitDetected { reason, .. }
+            | Self::ProcessAlert { reason, .. } => reason,
             Self::DynDnsUpdated { host, .. } => host,
+            Self::ClusterSync { sync_action, .. } => sync_action,
+            Self::PortKnock { service, .. } => service,
         }
     }
 
@@ -193,6 +287,9 @@ impl SecurityEvent {
             Self::Unban { .. } => "general",
             Self::DynDnsUpdated { .. } => "dyndns",
             Self::ExploitDetected { .. } => "dirwatch",
+            Self::ProcessAlert { .. } => "process_watchdog",
+            Self::ClusterSync { .. } => "cluster_mesh",
+            Self::PortKnock { service, .. } => service,
         }
     }
 }

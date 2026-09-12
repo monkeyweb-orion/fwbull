@@ -73,4 +73,41 @@ quarantine = true
 scan_extensions = ["php", "sh", "py"]
 check_elf = true
 
+[process_watchdog]
+enabled = true
+interval_secs = 2
+max_runtime_secs = 3600
+max_rss_mb = 500
+check_temp_dirs = true
+kill_process = true
+ignore_processes = []
+ignore_users = []
+
+[messenger]
+enabled = true
+port = 8888
+title = "Acesso Suspenso - fwbull"
+custom_message = "Seu endereco IP foi bloqueado temporariamente pelo firewall corporativo."
+support_email = "noc@empresa.com"
+
+[cluster]
+enabled = true
+node_id = "fwbull-server-1"
+bind_addr = "0.0.0.0:9876"
+peers = ["172.28.0.100:9876"]
+cluster_secret = "docker_lab_cluster_secret_key_123"
+sync_temp_bans = true
+sync_perm_bans = true
+clock_skew_secs = 60
+
+[portknocking]
+enabled = true
+
+[[portknocking.services]]
+name = "Admin-Unlock"
+target_port = 8080
+sequence = [7001, 7002, 7003]
+protocol = "tcp"
+window_secs = 10
+open_secs = 30
 

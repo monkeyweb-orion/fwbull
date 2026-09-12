@@ -50,6 +50,14 @@ pub struct FwConfig {
     pub geoip: GeoIpConfig,
     #[serde(default)]
     pub dirwatch: DirwatchConfig,
+    #[serde(default, alias = "pt")]
+    pub process_watchdog: ProcessWatchdogConfig,
+    #[serde(default)]
+    pub messenger: MessengerConfig,
+    #[serde(default, alias = "mesh")]
+    pub cluster: ClusterConfig,
+    #[serde(default)]
+    pub portknocking: PortKnockingConfig,
 }
 
 impl Default for FwConfig {
@@ -69,6 +77,10 @@ impl Default for FwConfig {
             dyndns: DynDnsConfig::default(),
             geoip: GeoIpConfig::default(),
             dirwatch: DirwatchConfig::default(),
+            process_watchdog: ProcessWatchdogConfig::default(),
+            messenger: MessengerConfig::default(),
+            cluster: ClusterConfig::default(),
+            portknocking: PortKnockingConfig::default(),
         }
     }
 }
@@ -685,6 +697,244 @@ impl Default for DirwatchConfig {
     }
 }
 
+/// Process Tracking & Watchdog configuration (`[process_watchdog]` or `[pt]`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProcessWatchdogConfig {
+    /// Enable continuous OS process monitoring
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Scan interval in seconds (default: 60s)
+    #[serde(default = "default_pt_interval_secs")]
+    pub interval_secs: u64,
+
+    /// Maximum continuous process runtime in seconds before alert/kill (0 = disabled)
+    #[serde(default)]
+    pub max_runtime_secs: u64,
+
+    /// Maximum resident memory in megabytes (RSS) before alert/kill (0 = disabled)
+    #[serde(default)]
+    pub max_rss_mb: u64,
+
+    /// Check if process binary is running from volatile directories (/tmp, /dev/shm, /var/tmp)
+    #[serde(default = "default_true")]
+    pub check_temp_dirs: bool,
+
+    /// Terminate (kill) suspicious or non-compliant processes
+    #[serde(default = "default_false")]
+    pub kill_process: bool,
+
+    /// List of executable names, paths or substrings to ignore (e.g. ["sshd", "mysqld", "nginx"])
+    #[serde(default)]
+    pub ignore_processes: Vec<String>,
+
+    /// Path to external process ignore file (one name or path per line)
+    pub ignore_file: Option<PathBuf>,
+
+    /// List of usernames whose processes should be ignored
+    #[serde(default)]
+    pub ignore_users: Vec<String>,
+}
+
+impl Default for ProcessWatchdogConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            interval_secs: default_pt_interval_secs(),
+            max_runtime_secs: 0,
+            max_rss_mb: 0,
+            check_temp_dirs: default_true(),
+            kill_process: default_false(),
+            ignore_processes: Vec::new(),
+            ignore_file: None,
+            ignore_users: Vec::new(),
+        }
+    }
+}
+
+impl ProcessWatchdogConfig {
+    pub fn interval(&self) -> Duration {
+        Duration::from_secs(self.interval_secs)
+    }
+}
+
+fn default_pt_interval_secs() -> u64 {
+    60
+}
+
+/// Embedded HTTP Messenger Service configuration (`[messenger]`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessengerConfig {
+    /// Enable embedded HTTP notification server for banned clients
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Local port to bind the Messenger HTTP server (default: 8888)
+    #[serde(default = "default_messenger_port")]
+    pub port: u16,
+
+    /// Title displayed on the block notification web page
+    #[serde(default = "default_messenger_title")]
+    pub title: String,
+
+    /// Custom explanatory message shown to the user
+    #[serde(default = "default_messenger_message")]
+    pub custom_message: String,
+
+    /// Technical support email address for ban inquiries
+    #[serde(default = "default_messenger_email")]
+    pub support_email: String,
+}
+
+impl Default for MessengerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            port: default_messenger_port(),
+            title: default_messenger_title(),
+            custom_message: default_messenger_message(),
+            support_email: default_messenger_email(),
+        }
+    }
+}
+
+/// Cluster Mesh State Sync configuration (`[cluster]` or `[mesh]`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClusterConfig {
+    /// Enable Cluster Mesh State Sync
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Unique node identifier within the cluster (defaults to hostname if empty)
+    #[serde(default = "default_node_id")]
+    pub node_id: String,
+
+    /// Local UDP socket address to bind (default: "0.0.0.0:9876")
+    #[serde(default = "default_cluster_bind_addr")]
+    pub bind_addr: String,
+
+    /// List of cluster peer addresses (e.g. ["192.168.1.11:9876", "192.168.1.12:9876"])
+    #[serde(default)]
+    pub peers: Vec<String>,
+
+    /// Shared secret key used for HMAC-SHA256 packet signing
+    #[serde(default)]
+    pub cluster_secret: String,
+
+    /// Automatically sync temporary bans across cluster peers
+    #[serde(default = "default_true")]
+    pub sync_temp_bans: bool,
+
+    /// Automatically sync permanent bans across cluster peers
+    #[serde(default = "default_true")]
+    pub sync_perm_bans: bool,
+
+    /// Maximum allowable clock skew in seconds for anti-replay verification
+    #[serde(default = "default_clock_skew_secs")]
+    pub clock_skew_secs: u64,
+}
+
+impl Default for ClusterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            node_id: default_node_id(),
+            bind_addr: default_cluster_bind_addr(),
+            peers: Vec::new(),
+            cluster_secret: String::new(),
+            sync_temp_bans: default_true(),
+            sync_perm_bans: default_true(),
+            clock_skew_secs: default_clock_skew_secs(),
+        }
+    }
+}
+
+fn default_node_id() -> String {
+    std::env::var("HOSTNAME").unwrap_or_else(|_| "node-1".to_string())
+}
+
+fn default_cluster_bind_addr() -> String {
+    "0.0.0.0:9876".to_string()
+}
+
+fn default_clock_skew_secs() -> u64 {
+    30
+}
+
+/// Dynamic Port Knocking configuration (`[portknocking]`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PortKnockingConfig {
+    /// Enable dynamic Port Knocking
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// List of protected services and their knocking sequences
+    #[serde(default)]
+    pub services: Vec<KnockServiceConfig>,
+}
+
+impl Default for PortKnockingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            services: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KnockServiceConfig {
+    /// Name of the protected service (e.g. "SSH-Admin")
+    pub name: String,
+
+    /// Target destination port to open upon sequence completion (e.g. 22)
+    pub target_port: u16,
+
+    /// Sequence of ports to touch in order (e.g. [7000, 8000, 9000])
+    #[serde(default)]
+    pub sequence: Vec<u16>,
+
+    /// Protocol for knock packets ("tcp", "udp", or "any", default: "tcp")
+    #[serde(default = "default_knock_protocol")]
+    pub protocol: String,
+
+    /// Maximum time window in seconds to complete the knocking sequence (default: 15s)
+    #[serde(default = "default_knock_window_secs")]
+    pub window_secs: u64,
+
+    /// Duration in seconds to keep target_port open for authenticated IP (default: 3600s = 1 hour)
+    #[serde(default = "default_knock_open_secs")]
+    pub open_secs: u64,
+}
+
+fn default_knock_protocol() -> String {
+    "tcp".to_string()
+}
+
+fn default_knock_window_secs() -> u64 {
+    15
+}
+
+fn default_knock_open_secs() -> u64 {
+    3600
+}
+
+fn default_messenger_port() -> u16 {
+    8888
+}
+
+fn default_messenger_title() -> String {
+    "Access Temporarily Restricted".to_string()
+}
+
+fn default_messenger_message() -> String {
+    "Your IP address has been temporarily blocked by fwbull due to security policy violations (e.g. excessive authentication failures or unauthorized scanning).".to_string()
+}
+
+fn default_messenger_email() -> String {
+    "security@example.com".to_string()
+}
+
 fn default_dirwatch_paths() -> Vec<PathBuf> {
     vec![
         PathBuf::from("/tmp"),
@@ -953,4 +1203,88 @@ mod tests {
         assert_eq!(cfg.dirwatch.scan_extensions, vec!["php", "sh", "py"]);
         assert!(cfg.dirwatch.check_elf);
     }
+
+    #[test]
+    fn test_process_watchdog_and_messenger_config() {
+        let toml_str = r#"
+        [process_watchdog]
+        enabled = true
+        interval_secs = 30
+        max_runtime_secs = 3600
+        max_rss_mb = 512
+        check_temp_dirs = true
+        kill_process = true
+        ignore_processes = ["sshd", "systemd", "/usr/sbin/nginx"]
+        ignore_users = ["root"]
+
+        [messenger]
+        enabled = true
+        port = 8888
+        title = "Blocked Access"
+        custom_message = "Your IP is banned."
+        support_email = "help@company.com"
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.process_watchdog.enabled);
+        assert_eq!(cfg.process_watchdog.interval_secs, 30);
+        assert_eq!(cfg.process_watchdog.max_runtime_secs, 3600);
+        assert_eq!(cfg.process_watchdog.max_rss_mb, 512);
+        assert!(cfg.process_watchdog.check_temp_dirs);
+        assert!(cfg.process_watchdog.kill_process);
+        assert_eq!(cfg.process_watchdog.ignore_processes.len(), 3);
+        assert_eq!(cfg.process_watchdog.ignore_users, vec!["root"]);
+
+        assert!(cfg.messenger.enabled);
+        assert_eq!(cfg.messenger.port, 8888);
+        assert_eq!(cfg.messenger.title, "Blocked Access");
+        assert_eq!(cfg.messenger.custom_message, "Your IP is banned.");
+        assert_eq!(cfg.messenger.support_email, "help@company.com");
+    }
+
+    #[test]
+    fn test_cluster_mesh_and_portknocking_config() {
+        let toml_str = r#"
+        [cluster]
+        enabled = true
+        node_id = "fw-node-alpha"
+        bind_addr = "0.0.0.0:9876"
+        peers = ["10.0.0.2:9876", "10.0.0.3:9876"]
+        cluster_secret = "super_secure_mesh_secret_key_123"
+        sync_temp_bans = true
+        sync_perm_bans = true
+        clock_skew_secs = 45
+
+        [portknocking]
+        enabled = true
+
+        [[portknocking.services]]
+        name = "SSH-Secret"
+        target_port = 22
+        sequence = [7000, 8000, 9000]
+        protocol = "tcp"
+        window_secs = 10
+        open_secs = 1800
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.cluster.enabled);
+        assert_eq!(cfg.cluster.node_id, "fw-node-alpha");
+        assert_eq!(cfg.cluster.bind_addr, "0.0.0.0:9876");
+        assert_eq!(cfg.cluster.peers.len(), 2);
+        assert_eq!(cfg.cluster.cluster_secret, "super_secure_mesh_secret_key_123");
+        assert!(cfg.cluster.sync_temp_bans);
+        assert!(cfg.cluster.sync_perm_bans);
+        assert_eq!(cfg.cluster.clock_skew_secs, 45);
+
+        assert!(cfg.portknocking.enabled);
+        assert_eq!(cfg.portknocking.services.len(), 1);
+        assert_eq!(cfg.portknocking.services[0].name, "SSH-Secret");
+        assert_eq!(cfg.portknocking.services[0].target_port, 22);
+        assert_eq!(cfg.portknocking.services[0].sequence, vec![7000, 8000, 9000]);
+        assert_eq!(cfg.portknocking.services[0].protocol, "tcp");
+        assert_eq!(cfg.portknocking.services[0].window_secs, 10);
+        assert_eq!(cfg.portknocking.services[0].open_secs, 1800);
+    }
 }
+

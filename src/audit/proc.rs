@@ -141,20 +141,22 @@ impl ProcNetCollector {
             let file_name = entry.file_name();
             let pid_str = file_name.to_string_lossy();
             if let Ok(pid) = pid_str.parse::<u32>() {
-                let comm_path = format!("/proc/{}/comm", pid);
-                let process_name = fs::read_to_string(&comm_path)
-                    .map(|s| s.trim().to_string())
-                    .unwrap_or_else(|_| "unknown".to_string());
-
                 let fd_path = format!("/proc/{}/fd", pid);
                 if let Ok(fd_entries) = fs::read_dir(fd_path) {
+                    let mut process_name: Option<String> = None;
                     for fd_entry in fd_entries.flatten() {
                         if let Ok(link) = fs::read_link(fd_entry.path()) {
                             let link_str = link.to_string_lossy();
                             if link_str.starts_with("socket:[") && link_str.ends_with(']') {
                                 let inode_str = &link_str[8..link_str.len() - 1];
                                 if let Ok(inode) = inode_str.parse::<u64>() {
-                                    map.insert(inode, (pid, process_name.clone()));
+                                    let name = process_name.get_or_insert_with(|| {
+                                        let comm_path = format!("/proc/{}/comm", pid);
+                                        fs::read_to_string(&comm_path)
+                                            .map(|s| s.trim().to_string())
+                                            .unwrap_or_else(|_| "unknown".to_string())
+                                    });
+                                    map.insert(inode, (pid, name.clone()));
                                 }
                             }
                         }

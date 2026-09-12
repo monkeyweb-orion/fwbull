@@ -90,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     if cli.status {
-        display_status(&backend, table_name).await?;
+        display_status(&backend, &config).await?;
         return Ok(());
     }
 
@@ -111,7 +111,7 @@ async fn main() -> anyhow::Result<()> {
             start_firewall(&backend, &config).await?;
         }
         Some(Commands::Status) => {
-            display_status(&backend, table_name).await?;
+            display_status(&backend, &config).await?;
         }
         Some(Commands::List) => {
             info!("Listing active sets for table inet {}...", table_name);
@@ -238,6 +238,79 @@ async fn main() -> anyhow::Result<()> {
                 tokio::spawn(async move {
                     if let Err(e) = dirwatcher.run(shutdown_rx).await {
                         error!("Dirwatch service error: {}", e);
+                    }
+                });
+            }
+
+            // Initialize Process Watchdog
+            if config.process_watchdog.enabled {
+                info!("Initializing Process Watchdog monitoring service...");
+                let procwatch = fwbull::audit::procwatch::ProcessWatchdog::new(
+                    config.process_watchdog.clone(),
+                    event_bus.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    if let Err(e) = procwatch.run(shutdown_rx).await {
+                        error!("Process Watchdog service error: {}", e);
+                    }
+                });
+            }
+
+            // Initialize Messenger Service
+            if config.messenger.enabled {
+                info!(
+                    "Initializing embedded Messenger HTTP notification service on port {}...",
+                    config.messenger.port
+                );
+                let messenger = fwbull::service::messenger::MessengerService::new(
+                    config.messenger.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    if let Err(e) = messenger.run(shutdown_rx).await {
+                        error!("Messenger service error: {}", e);
+                    }
+                });
+            }
+
+            // Initialize Cluster Mesh State Sync
+            if config.cluster.enabled {
+                info!(
+                    "Initializing Cluster Mesh state sync worker (node_id: '{}', peers: {:?})...",
+                    config.cluster.node_id, config.cluster.peers
+                );
+                let cluster_worker = fwbull::cluster::ClusterMeshWorker::new(
+                    config.cluster.clone(),
+                    event_bus.clone(),
+                    backend.clone(),
+                    table_name.clone(),
+                    config.lists.deny_file.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    if let Err(e) = cluster_worker.run(shutdown_rx).await {
+                        error!("Cluster Mesh worker error: {}", e);
+                    }
+                });
+            }
+
+            // Initialize Dynamic Port Knocking
+            if config.portknocking.enabled && !config.portknocking.services.is_empty() {
+                info!(
+                    "Initializing Dynamic Port Knocking worker protecting {} services...",
+                    config.portknocking.services.len()
+                );
+                let knock_worker = fwbull::auth::portknocking::PortKnockingWorker::new(
+                    config.portknocking.clone(),
+                    event_bus.clone(),
+                    backend.clone(),
+                    table_name.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    if let Err(e) = knock_worker.run(shutdown_rx).await {
+                        error!("Port Knocking worker error: {}", e);
                     }
                 });
             }
@@ -600,7 +673,7 @@ async fn main() -> anyhow::Result<()> {
                                                                 Some(temp_ban_secs),
                                                                 Some(&comment),
                                                                 None,
-                                                            )
+                                                             )
                                                             .await
                                                             {
                                                                 error!("Failed to apply LFD ban on {}: {}", ip_str, e);
@@ -630,7 +703,7 @@ async fn main() -> anyhow::Result<()> {
             info!("Received shutdown signal. Stopping fwbull daemon.");
         }
         None => {
-            display_status(&backend, table_name).await?;
+            display_status(&backend, &config).await?;
         }
     }
 
@@ -701,16 +774,72 @@ async fn stop_firewall<B: FirewallBackend>(backend: &B, table_name: &str) -> any
     Ok(())
 }
 
-async fn display_status<B: FirewallBackend>(backend: &B, table_name: &str) -> anyhow::Result<()> {
+async fn display_status<B: FirewallBackend>(backend: &B, config: &FwConfig) -> anyhow::Result<()> {
+    let table_name = &config.network.table_name;
     let exists = backend.table_exists("inet", table_name).await.unwrap_or(false);
     println!("========================================");
     println!("         fwbull Firewall Status         ");
     println!("========================================");
     if exists {
-        println!("Status: ACTIVE [table inet {} is loaded]", table_name);
+        println!("Firewall:         ACTIVE [table inet {} is loaded]", table_name);
     } else {
-        println!("Status: INACTIVE [table inet {} not found]", table_name);
+        println!("Firewall:         INACTIVE [table inet {} not found]", table_name);
     }
+    println!("LFD Service:      {}", if config.lfd.enabled { "ENABLED" } else { "DISABLED" });
+    println!("GeoIP Blocking:   {}", if config.geoip.enabled { "ENABLED" } else { "DISABLED" });
+    println!("DynDNS Service:   {}", if config.dyndns.enabled { "ENABLED" } else { "DISABLED" });
+    println!(
+        "Dirwatch:         {}",
+        if config.dirwatch.enabled {
+            format!("ENABLED ({} paths watched)", config.dirwatch.paths.len())
+        } else {
+            "DISABLED".to_string()
+        }
+    );
+    println!(
+        "Process Watchdog: {}",
+        if config.process_watchdog.enabled {
+            format!(
+                "ENABLED (interval: {}s, check_temp_dirs: {}, kill_process: {})",
+                config.process_watchdog.interval_secs,
+                config.process_watchdog.check_temp_dirs,
+                config.process_watchdog.kill_process
+            )
+        } else {
+            "DISABLED".to_string()
+        }
+    );
+    println!(
+        "Messenger Server: {}",
+        if config.messenger.enabled {
+            format!("ENABLED (port: {})", config.messenger.port)
+        } else {
+            "DISABLED".to_string()
+        }
+    );
+    println!(
+        "Cluster Mesh:     {}",
+        if config.cluster.enabled {
+            format!(
+                "ENABLED (node: '{}', {} peers)",
+                config.cluster.node_id,
+                config.cluster.peers.len()
+            )
+        } else {
+            "DISABLED".to_string()
+        }
+    );
+    println!(
+        "Port Knocking:    {}",
+        if config.portknocking.enabled {
+            format!(
+                "ENABLED ({} protected services)",
+                config.portknocking.services.len()
+            )
+        } else {
+            "DISABLED".to_string()
+        }
+    );
     println!("========================================");
     Ok(())
 }

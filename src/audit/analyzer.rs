@@ -39,10 +39,14 @@ impl AuditAnalyzer {
                 SocketProto::Tcp => {
                     active_tcp_ports.insert(sock.port);
                     Self::is_port_in_list(sock.port, &config.ports.tcp_in)
+                        || (config.messenger.enabled && sock.port == config.messenger.port)
+                        || (config.portknocking.enabled && config.portknocking.services.iter().any(|s| (s.protocol.to_lowercase() == "tcp" || s.protocol.to_lowercase() == "any") && s.sequence.contains(&sock.port)))
                 }
                 SocketProto::Udp => {
                     active_udp_ports.insert(sock.port);
                     Self::is_port_in_list(sock.port, &config.ports.udp_in)
+                        || (config.cluster.enabled && config.cluster.bind_addr.parse::<std::net::SocketAddr>().map(|a| a.port() == sock.port).unwrap_or(false))
+                        || (config.portknocking.enabled && config.portknocking.services.iter().any(|s| (s.protocol.to_lowercase() == "udp" || s.protocol.to_lowercase() == "any") && s.sequence.contains(&sock.port)))
                 }
             };
 

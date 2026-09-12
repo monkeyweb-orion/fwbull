@@ -35,7 +35,7 @@ impl RulesetBuilder {
         writeln!(out, "    # IP Sets for fast O(1) matching").unwrap();
         writeln!(out, "    set allow_ipv4 {{").unwrap();
         writeln!(out, "        type ipv4_addr").unwrap();
-        writeln!(out, "        flags interval").unwrap();
+        writeln!(out, "        flags interval, timeout").unwrap();
         Self::render_set_elements(&mut out, &config.lists.allow_ips, false);
         writeln!(out, "    }}").unwrap();
 
@@ -92,7 +92,7 @@ impl RulesetBuilder {
         if config.network.enable_ipv6 {
             writeln!(out, "    set allow_ipv6 {{").unwrap();
             writeln!(out, "        type ipv6_addr").unwrap();
-            writeln!(out, "        flags interval").unwrap();
+            writeln!(out, "        flags interval, timeout").unwrap();
             Self::render_set_elements(&mut out, &config.lists.allow_ips, true);
             writeln!(out, "    }}").unwrap();
 
@@ -167,11 +167,19 @@ impl RulesetBuilder {
         // Deny list check
         writeln!(out, "        # Permanent and temporary denylists").unwrap();
         writeln!(out, "        ip saddr @deny_ipv4 drop").unwrap();
+        if config.messenger.enabled {
+            writeln!(out, "        # Messenger service access for temporarily banned IPs").unwrap();
+            writeln!(out, "        ip saddr @temp_deny_ipv4 tcp dport {} accept", config.messenger.port).unwrap();
+        }
         writeln!(out, "        ip saddr @temp_deny_ipv4 drop").unwrap();
         writeln!(out, "        ip saddr . tcp dport @port_ban_tcp_v4 drop").unwrap();
         writeln!(out, "        ip saddr . udp dport @port_ban_udp_v4 drop").unwrap();
         if config.network.enable_ipv6 {
             writeln!(out, "        ip6 saddr @deny_ipv6 drop").unwrap();
+            if config.messenger.enabled {
+                writeln!(out, "        # Messenger service access for temporarily banned IPs").unwrap();
+                writeln!(out, "        ip6 saddr @temp_deny_ipv6 tcp dport {} accept", config.messenger.port).unwrap();
+            }
             writeln!(out, "        ip6 saddr @temp_deny_ipv6 drop").unwrap();
             writeln!(out, "        ip6 saddr . tcp dport @port_ban_tcp_v6 drop").unwrap();
             writeln!(out, "        ip6 saddr . udp dport @port_ban_udp_v6 drop").unwrap();
@@ -242,6 +250,55 @@ impl RulesetBuilder {
                 "        tcp dport {} ct state new meter portflood_v4 {{ ip saddr timeout {}s limit rate over {}/minute }} drop",
                 flood_ports, config.portflood.window_secs, config.portflood.max_hits
             ).unwrap();
+        }
+
+        // Messenger HTTP service port
+        if config.messenger.enabled {
+            writeln!(out, "        # Messenger HTTP service port").unwrap();
+            writeln!(out, "        tcp dport {} accept", config.messenger.port).unwrap();
+        }
+
+        // Cluster Mesh UDP synchronization port
+        if config.cluster.enabled {
+            if let Ok(addr) = config.cluster.bind_addr.parse::<std::net::SocketAddr>() {
+                writeln!(out, "        # Cluster Mesh UDP synchronization port").unwrap();
+                writeln!(out, "        udp dport {} accept", addr.port()).unwrap();
+            }
+        }
+
+        // Port Knocking trigger ports
+        if config.portknocking.enabled {
+            let mut knock_tcp_ports: Vec<u16> = Vec::new();
+            let mut knock_udp_ports: Vec<u16> = Vec::new();
+            for svc in &config.portknocking.services {
+                let proto = svc.protocol.to_lowercase();
+                for &port in &svc.sequence {
+                    if (proto == "tcp" || proto == "any") && !knock_tcp_ports.contains(&port) {
+                        knock_tcp_ports.push(port);
+                    }
+                    if (proto == "udp" || proto == "any") && !knock_udp_ports.contains(&port) {
+                        knock_udp_ports.push(port);
+                    }
+                }
+            }
+            if !knock_tcp_ports.is_empty() {
+                let ports_str = if knock_tcp_ports.len() == 1 {
+                    knock_tcp_ports[0].to_string()
+                } else {
+                    format!("{{ {} }}", knock_tcp_ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", "))
+                };
+                writeln!(out, "        # Port Knocking TCP trigger ports").unwrap();
+                writeln!(out, "        tcp dport {} accept", ports_str).unwrap();
+            }
+            if !knock_udp_ports.is_empty() {
+                let ports_str = if knock_udp_ports.len() == 1 {
+                    knock_udp_ports[0].to_string()
+                } else {
+                    format!("{{ {} }}", knock_udp_ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", "))
+                };
+                writeln!(out, "        # Port Knocking UDP trigger ports").unwrap();
+                writeln!(out, "        udp dport {} accept", ports_str).unwrap();
+            }
         }
 
         // Inbound TCP ports
@@ -375,5 +432,17 @@ mod tests {
         assert!(ruleset.contains("ip saddr @cc_deny_ipv4 drop"));
         assert!(ruleset.contains("ip saddr != @cc_allow_ipv4 drop"));
         assert!(ruleset.contains("tcp dport 22 ip saddr != @cc_port_0_v4 drop"));
+    }
+
+    #[test]
+    fn test_ruleset_builder_with_messenger() {
+        let mut cfg = FwConfig::default();
+        cfg.messenger.enabled = true;
+        cfg.messenger.port = 8888;
+
+        let ruleset = RulesetBuilder::build(&cfg);
+
+        assert!(ruleset.contains("ip saddr @temp_deny_ipv4 tcp dport 8888 accept"));
+        assert!(ruleset.contains("tcp dport 8888 accept"));
     }
 }

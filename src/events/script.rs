@@ -53,7 +53,11 @@ impl ScriptDispatcher {
             }
             SecurityEvent::Unban { .. } => self.on_unban.as_deref(),
             SecurityEvent::Portscan { .. } => self.on_portscan.as_deref(),
-            SecurityEvent::DynDnsUpdated { .. } | SecurityEvent::ExploitDetected { .. } => None,
+            SecurityEvent::DynDnsUpdated { .. }
+            | SecurityEvent::ExploitDetected { .. }
+            | SecurityEvent::ProcessAlert { .. }
+            | SecurityEvent::ClusterSync { .. }
+            | SecurityEvent::PortKnock { .. } => None,
         }
     }
 
