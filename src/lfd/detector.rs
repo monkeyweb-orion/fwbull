@@ -1,11 +1,13 @@
 use regex::Regex;
 use std::net::IpAddr;
 use std::str::FromStr;
+use crate::config::CustomRuleConfig;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthFailureEvent {
-    pub service: &'static str,
+    pub service: String,
     pub ip: IpAddr,
+    pub ports: Vec<u16>,
     pub reason: String,
 }
 
@@ -14,8 +16,9 @@ pub struct AuthLogDetector {
 }
 
 struct AuthRule {
-    service: &'static str,
+    service: String,
     regex: Regex,
+    ports: Vec<u16>,
 }
 
 impl AuthLogDetector {
@@ -23,49 +26,82 @@ impl AuthLogDetector {
         let rules = vec![
             // OpenSSH: Failed password for [invalid user] <username> from <ip> port <port> ssh2
             AuthRule {
-                service: "sshd",
+                service: "sshd".to_string(),
                 regex: Regex::new(r#"sshd(?:\[\d+\])?: Failed password for (?:invalid user )?\S+ from (?P<ip>\S+) port \d+"#)
                     .expect("Valid regex"),
+                ports: vec![22],
             },
             // OpenSSH: Invalid user <username> from <ip> port <port>
             AuthRule {
-                service: "sshd",
+                service: "sshd".to_string(),
                 regex: Regex::new(r#"sshd(?:\[\d+\])?: Invalid user \S+ from (?P<ip>\S+) port \d+"#)
                     .expect("Valid regex"),
+                ports: vec![22],
             },
             // OpenSSH: Connection closed/reset by authenticating user <username> <ip> port <port> [preauth]
             AuthRule {
-                service: "sshd",
+                service: "sshd".to_string(),
                 regex: Regex::new(r#"sshd(?:\[\d+\])?: (?:Connection closed|Connection reset|Received disconnect) by (?:authenticating |invalid )?user \S* (?P<ip>\S+) port \d+ \[preauth\]"#)
                     .expect("Valid regex"),
+                ports: vec![22],
             },
             // OpenSSH: error: maximum authentication attempts exceeded for [invalid user] <username> from <ip>
             AuthRule {
-                service: "sshd",
+                service: "sshd".to_string(),
                 regex: Regex::new(r#"sshd(?:\[\d+\])?: error: maximum authentication attempts exceeded for (?:invalid user )?\S+ from (?P<ip>\S+) port \d+"#)
                     .expect("Valid regex"),
+                ports: vec![22],
             },
             // Dovecot/Mail: auth failed: user=..., client=<ip>
             AuthRule {
-                service: "dovecot",
+                service: "dovecot".to_string(),
                 regex: Regex::new(r#"dovecot: (?:pop3-login|imap-login): (?:Disconnected|Aborted login|Authentication failure):.*(?:rip|client)=(?P<ip>[0-9a-fA-F\.\:]+)"#)
                     .expect("Valid regex"),
+                ports: vec![110, 143, 993, 995],
             },
             // Postfix: sasl authentication failure: client=...[<ip>]
             AuthRule {
-                service: "postfix",
+                service: "postfix".to_string(),
                 regex: Regex::new(r#"postfix\/smtpd(?:\[\d+\])?: warning: \S+\[(?P<ip>[0-9a-fA-F\.\:]+)\]: SASL \S+ authentication failed"#)
                     .expect("Valid regex"),
+                ports: vec![25, 465, 587],
             },
             // Nginx / Apache 404 scanning or exploit probes
             AuthRule {
-                service: "web",
+                service: "web".to_string(),
                 regex: Regex::new(r#"(?P<ip>[0-9a-fA-F\.\:]+) - - \[.*?\] "(?:GET|POST|HEAD) \S+ HTTP\/[0-9\.]+" (?:404|403) "#)
                     .expect("Valid regex"),
+                ports: vec![80, 443],
             },
         ];
 
         Self { rules }
+    }
+
+    /// Create a detector configured specifically with custom rules for a watcher
+    pub fn from_custom_rules(
+        service_name: &str,
+        default_ports: &[crate::config::PortRange],
+        custom_rules: &[CustomRuleConfig],
+    ) -> Result<Self, regex::Error> {
+        let mut rules = Vec::new();
+        let fallback_ports: Vec<u16> = default_ports.iter().flat_map(|p| p.ports()).collect();
+
+        for rule in custom_rules {
+            let re = Regex::new(&rule.regex)?;
+            let ports: Vec<u16> = if !rule.ports.is_empty() {
+                rule.ports.iter().flat_map(|p| p.ports()).collect()
+            } else {
+                fallback_ports.clone()
+            };
+
+            rules.push(AuthRule {
+                service: format!("{}:{}", service_name, rule.name),
+                regex: re,
+                ports,
+            });
+        }
+        Ok(Self { rules })
     }
 
     /// Process a single log line. Returns an `AuthFailureEvent` if a failure pattern is detected.
@@ -75,8 +111,9 @@ impl AuthLogDetector {
                 if let Some(ip_match) = caps.name("ip") {
                     if let Ok(ip) = IpAddr::from_str(ip_match.as_str()) {
                         return Some(AuthFailureEvent {
-                            service: rule.service,
+                            service: rule.service.clone(),
                             ip,
+                            ports: rule.ports.clone(),
                             reason: line.trim().to_string(),
                         });
                     }
@@ -129,5 +166,36 @@ mod tests {
         let detector = AuthLogDetector::new();
         let log = "Sep 10 20:15:50 server sshd[12348]: Accepted publickey for ubuntu from 192.168.1.10 port 52222 ssh2";
         assert!(detector.detect(log).is_none());
+    }
+
+    #[test]
+    fn test_custom_rules_detection() {
+        let custom_rules = vec![
+            CustomRuleConfig {
+                name: "wp-login".to_string(),
+                regex: r#"(?P<ip>\S+) - - \[.*?\] "POST /wp-login\.php"#.to_string(),
+                ports: vec![crate::config::PortRange::single(80)],
+            },
+            CustomRuleConfig {
+                name: "ftp-auth".to_string(),
+                regex: r#"USER \S+ \(Login failed\): .* \[(?P<ip>[0-9\.]+)\]"#.to_string(),
+                ports: vec![crate::config::PortRange::single(21)],
+            },
+        ];
+
+        let default_ports = vec![crate::config::PortRange::single(80), crate::config::PortRange::single(443)];
+        let detector = AuthLogDetector::from_custom_rules("custom-watcher", &default_ports, &custom_rules).unwrap();
+
+        let nginx_log = r#"198.51.100.77 - - [11/Sep/2026:20:00:00 +0000] "POST /wp-login.php HTTP/1.1" 200 4524"#;
+        let event = detector.detect(nginx_log).unwrap();
+        assert_eq!(event.service, "custom-watcher:wp-login");
+        assert_eq!(event.ip, IpAddr::from_str("198.51.100.77").unwrap());
+        assert_eq!(event.ports, vec![80]);
+
+        let ftp_log = r#"Sep 11 20:01:00 server proftpd[5432]: USER testuser (Login failed): Incorrect password. [203.0.113.55]"#;
+        let event = detector.detect(ftp_log).unwrap();
+        assert_eq!(event.service, "custom-watcher:ftp-auth");
+        assert_eq!(event.ip, IpAddr::from_str("203.0.113.55").unwrap());
+        assert_eq!(event.ports, vec![21]);
     }
 }

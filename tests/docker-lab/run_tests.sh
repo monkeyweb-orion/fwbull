@@ -85,7 +85,66 @@ sleep 2
 assert_failure "Client is now blocked from port 80 after SSH brute force limit" \
     "docker exec fwbull-client curl -s --connect-timeout 2 http://$SERVER_IP:80"
 
-echo -e "\n${YELLOW}=== SCENARIO 4: Memory & Resource Benchmark ===${NC}"
+echo -e "\n${YELLOW}=== SCENARIO 4: Python Notification Hook Trigger ===${NC}"
+echo -e "[*] Verifying that the Python script hook was executed by the LFD ban event..."
+assert_success "Python notification hook logged event to /tmp/fwbull_events.log" \
+    "docker exec fwbull-server grep -q '172.28.0.100' /tmp/fwbull_events.log"
+
+echo -e "\n${YELLOW}=== SCENARIO 5: Unix Domain Socket IPC (Plugin Control) ===${NC}"
+echo -e "[*] Testing IPC control socket ping..."
+assert_success "IPC Control ping command" \
+    "docker exec fwbull-server python3 -c '
+import socket, json
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(\"/run/fwbull/control.sock\")
+s.sendall(json.dumps({\"action\": \"ping\"}).encode() + b\"\n\")
+resp = json.loads(s.recv(1024).decode())
+assert resp[\"status\"] == \"ok\" and resp[\"message\"] == \"pong\"
+'"
+
+echo -e "[*] Testing dynamic temp ban via IPC Control socket..."
+assert_success "IPC Control dynamic ban of 172.28.0.200" \
+    "docker exec fwbull-server python3 -c '
+import socket, json
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(\"/run/fwbull/control.sock\")
+s.sendall(json.dumps({\"action\": \"temp_ban\", \"ip\": \"172.28.0.200\", \"seconds\": 60, \"comment\": \"Dynamic test ban\"}).encode() + b\"\n\")
+resp = json.loads(s.recv(1024).decode())
+assert resp[\"status\"] == \"ok\"
+'"
+
+echo -e "\n${YELLOW}=== SCENARIO 6: DynDNS & Port Ban Sets Verification ===${NC}"
+echo -e "[*] Verifying that port-ban sets exist in active nftables ruleset..."
+assert_success "nftables ruleset contains port_ban_tcp_v4 set" \
+    "docker exec fwbull-server nft list sets | grep -q 'port_ban_tcp_v4'"
+
+echo -e "[*] Verifying DynDNS resolved localhost and whitelisted 127.0.0.1..."
+assert_success "DynDNS active whitelist entry exists for localhost in allow_ipv4" \
+    "docker exec fwbull-server nft list set inet fwbull allow_ipv4 | grep -q '127.0.0.1'"
+
+echo -e "\n${YELLOW}=== SCENARIO 7: GeoIP Country Blocking Verification ===${NC}"
+echo -e "[*] Verifying that GeoIP cc_deny_ipv4 set exists in active nftables ruleset..."
+assert_success "nftables ruleset contains cc_deny_ipv4 set" \
+    "docker exec fwbull-server nft list sets | grep -q 'cc_deny_ipv4'"
+
+echo -e "[*] Verifying cc_deny_ipv4 contains elements loaded from cn.zone..."
+assert_success "cc_deny_ipv4 set contains China test subnet 172.28.0.222" \
+    "docker exec fwbull-server nft list set inet fwbull cc_deny_ipv4 | grep -q '172.28.0.222'"
+
+echo -e "\n${YELLOW}=== SCENARIO 8: Dirwatch Real-Time Exploit Quarantine ===${NC}"
+echo -e "[*] Creating suspicious PHP webshell in /tmp..."
+docker exec fwbull-server bash -c "echo '<?php system(\$_GET[\"cmd\"]); ?>' > /tmp/malicious_shell.php && chmod 755 /tmp/malicious_shell.php"
+sleep 1
+assert_success "Dirwatch immediately stripped permissions (chmod 0000) on /tmp/malicious_shell.php" \
+    "docker exec fwbull-server bash -c 'stat -c \"%a\" /tmp/malicious_shell.php | grep -q \"0\"'"
+
+echo -e "[*] Creating stealth ELF dropper without extension in /dev/shm..."
+docker exec fwbull-server bash -c "printf '\x7fELF\x02\x01\x01\x00' > /dev/shm/stealth_binary && chmod 755 /dev/shm/stealth_binary"
+sleep 1
+assert_success "Dirwatch detected ELF magic bytes and quarantined /dev/shm/stealth_binary" \
+    "docker exec fwbull-server bash -c 'stat -c \"%a\" /dev/shm/stealth_binary | grep -q \"0\"'"
+
+echo -e "\n${YELLOW}=== SCENARIO 9: Memory & Resource Benchmark ===${NC}"
 echo -e "Resource footprint in Docker (RSS memory):"
 docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}" fwbull-server
 

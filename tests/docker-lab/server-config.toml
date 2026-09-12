@@ -38,6 +38,15 @@ scan_window_secs = 30
 temp_ban_secs = 30
 log_prefix = "fwbull-scan: "
 
+[notifications]
+enabled = true
+on_ban = "python3 /etc/fwbull/plugins/notify_test.py --ip {ip} --service {service} --reason '{reason}'"
+
+[plugins]
+enabled = true
+events_socket = "/run/fwbull/events.sock"
+control_socket = "/run/fwbull/control.sock"
+
 [synflood]
 enabled = false
 
@@ -46,3 +55,22 @@ enabled = false
 
 [portflood]
 enabled = false
+
+[dyndns]
+enabled = true
+hosts = ["localhost"]
+interval_secs = 10
+
+[geoip]
+enabled = true
+cc_deny = ["CN"]
+db_path = "/etc/fwbull/geoip"
+
+[dirwatch]
+enabled = true
+paths = ["/tmp", "/dev/shm"]
+quarantine = true
+scan_extensions = ["php", "sh", "py"]
+check_elf = true
+
+

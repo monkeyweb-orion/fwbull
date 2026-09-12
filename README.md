@@ -40,29 +40,52 @@ sudo bash scripts/install.sh
 
 ---
 
+## 📚 Documentation
+
+Detailed documentation is available in the [`docs/`](docs/) directory:
+
+- 🛠️ [**01. Installation & Setup**](docs/01-installation.md) — System prerequisites, kernel requirements, compilation, systemd service setup, and uninstallation.
+- 💻 [**02. CLI Reference**](docs/02-cli-reference.md) — All subcommands (`start`, `stop`, `restart`, `status`, `list`, `audit`, `dry-run`, `daemon`) and quick IP management flags (`-d`, `-a`, `-t`, `-r`, `-s`).
+- ⚙️ [**03. Configuration & Parameterization**](docs/03-configuration.md) — Complete parameter guide for `fwbull.toml`, data types, defaults, and production profiles.
+- 🛡️ [**04. LFD & Security Mechanisms**](docs/04-lfd-and-security.md) — Login Failure Daemon, regex signatures, sliding windows, kernel timeouts, permanent ban escalation, and DoS mitigations.
+- 🔍 [**05. Auditing & Test Lab**](docs/05-auditing-and-testing.md) — Socket inspection (`fwbull audit`) and running the isolated Docker Test Lab.
+- 🌐 [**Firewall Ecosystem Reference**](docs/references/firewall-ecosystem.md) — Global firewall landscape (NGFW, open source, CSF, Linux packet filters) and the architectural positioning of `fwbull`.
+
+
+---
+
 ## 📖 CLI Usage
 
 ```bash
-# Start firewall rules
+# Start firewall rules (applies rules atomically in nftables)
 sudo fwbull start
 
-# Stop firewall and flush rules
+# Stop firewall and flush all fwbull rules
 sudo fwbull stop
 
 # Restart firewall
 sudo fwbull restart
 
-# Show current firewall rules and active bans
+# Show current firewall status and set summaries
 sudo fwbull status
 
-# Audit active listening ports vs firewall configuration
+# List active elements in allow, deny, and temporary ban sets
+sudo fwbull list
+
+# Audit listening ports vs firewall configuration
 sudo fwbull audit
 
-# Ban an IP address manually
-sudo fwbull ban 198.51.100.25 -t 3600 -r "Manual test ban"
+# Quick permanent ban
+sudo fwbull -d 198.51.100.25 "Malicious brute force"
 
-# Unban an IP address
-sudo fwbull unban 198.51.100.25
+# Quick temporary ban (e.g. 1 hour)
+sudo fwbull -t 198.51.100.25 3600 "Temporary probe ban"
+
+# Quick allow IP
+sudo fwbull -a 192.0.2.50 "Admin office"
+
+# Remove IP from all sets
+sudo fwbull -r 198.51.100.25
 
 # Run in background daemon mode (LFD watcher + Portscan detector)
 sudo fwbull daemon

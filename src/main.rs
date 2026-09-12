@@ -129,7 +129,24 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", report);
         }
         Some(Commands::DryRun) => {
-            let script = RulesetBuilder::build(&config);
+            let geoip_db = if config.geoip.enabled {
+                let mut db = fwbull::firewall::geoip::GeoIpDatabase::new();
+                let db_dir = config.geoip.db_path.clone().unwrap_or_else(|| {
+                    let default_dir = PathBuf::from("/var/lib/fwbull/geoip");
+                    if default_dir.exists() {
+                        default_dir
+                    } else {
+                        PathBuf::from("/usr/share/fwbull/geoip")
+                    }
+                });
+                if db_dir.exists() {
+                    let _ = db.load_from_dir(&db_dir);
+                }
+                Some(db)
+            } else {
+                None
+            };
+            let script = RulesetBuilder::build_with_geoip(&config, geoip_db.as_ref());
             println!("--- Generated nftables ruleset preview ---\n{}", script);
         }
         Some(Commands::Daemon) => {
@@ -139,9 +156,110 @@ async fn main() -> anyhow::Result<()> {
             active_config.general.testing_mode = false; // permanent when running as daemon
             start_firewall(&backend, &active_config).await?;
 
+            // Initialize Central Event Bus
+            let event_bus = fwbull::events::bus::EventBus::default();
+
+            // Initialize Notifications (Webhooks & Script Hooks)
+            if config.notifications.enabled {
+                info!("Initializing notifications dispatcher...");
+                if let Some(ref url) = config.notifications.webhook_url {
+                    info!("Registered webhook notifications to {}", url);
+                    let dispatcher = fwbull::events::webhook::WebhookDispatcher::new(
+                        url.clone(),
+                        config.notifications.webhook_events.clone(),
+                        config.notifications.webhook_timeout_secs,
+                    );
+                    let mut rx = event_bus.subscribe();
+                    tokio::spawn(async move {
+                        while let Ok(event) = rx.recv().await {
+                            dispatcher.dispatch(event).await;
+                        }
+                    });
+                }
+
+                if config.notifications.on_ban.is_some()
+                    || config.notifications.on_unban.is_some()
+                    || config.notifications.on_portscan.is_some()
+                {
+                    info!("Registered external script execution hooks");
+                    let script_dispatcher = fwbull::events::script::ScriptDispatcher::new(
+                        config.notifications.on_ban.clone(),
+                        config.notifications.on_unban.clone(),
+                        config.notifications.on_portscan.clone(),
+                        config.notifications.max_concurrent_scripts,
+                        config.notifications.script_timeout_secs,
+                    );
+                    let mut rx = event_bus.subscribe();
+                    tokio::spawn(async move {
+                        while let Ok(event) = rx.recv().await {
+                            script_dispatcher.dispatch(event).await;
+                        }
+                    });
+                }
+            }
+
+            // Initialize Unix Domain Socket IPC (Plugins & Control)
+            if config.plugins.enabled {
+                info!("Initializing Unix Domain Socket IPC for external plugins...");
+                let ipc_server = std::sync::Arc::new(fwbull::events::ipc::IpcServer::new(
+                    config.plugins.events_socket.clone(),
+                    config.plugins.control_socket.clone(),
+                    event_bus.clone(),
+                    backend.clone(),
+                    table_name.clone(),
+                    config.lists.deny_file.clone(),
+                ));
+                ipc_server.start().await;
+            }
+
+            // Initialize Dynamic DNS (DynDNS) Worker
+            if config.dyndns.enabled && !config.dyndns.hosts.is_empty() {
+                info!("Initializing Dynamic DNS (DynDNS) worker...");
+                let dyndns_worker = fwbull::lfd::dyndns::DynDnsWorker::new(
+                    config.dyndns.hosts.clone(),
+                    config.dyndns.interval(),
+                    backend.clone(),
+                    table_name.clone(),
+                    event_bus.clone(),
+                );
+                tokio::spawn(async move {
+                    dyndns_worker.run().await;
+                });
+            }
+
+            // Initialize Directory & Exploit Watcher (Dirwatch)
+            if config.dirwatch.enabled && !config.dirwatch.paths.is_empty() {
+                info!("Initializing Dirwatch exploit & webshell detector...");
+                let dirwatcher = fwbull::audit::dirwatch::Dirwatcher::new(
+                    config.dirwatch.clone(),
+                    event_bus.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    if let Err(e) = dirwatcher.run(shutdown_rx).await {
+                        error!("Dirwatch service error: {}", e);
+                    }
+                });
+            }
+
             if config.lfd.enabled {
+                let ignore_list = std::sync::Arc::new(fwbull::lfd::ignore::IgnoreList::new(
+                    &config.lists.ignore_ips,
+                    config.lists.ignore_file.as_deref(),
+                ));
+                let escalator = std::sync::Arc::new(tokio::sync::Mutex::new(
+                    fwbull::lfd::escalation::BanEscalator::new(
+                        config.lfd.perm_block_enabled,
+                        config.lfd.perm_block_count,
+                        std::time::Duration::from_secs(config.lfd.perm_block_window_secs),
+                    ),
+                ));
+                let deny_file_path = config.lists.deny_file.clone();
+                let selective_ban = config.lfd.selective_ban;
+
+                // 1. Primary system authentication log watcher
                 if let Some(log_path) = config.lfd.resolved_log_path() {
-                    info!("LFD enabled. Monitoring log at {:?}", log_path);
+                    info!("LFD enabled. Monitoring default auth log at {:?}", log_path);
                     let watcher = fwbull::lfd::watcher::LogWatcher::new(log_path);
                     let detector = fwbull::lfd::detector::AuthLogDetector::new();
                     let mut tracker = fwbull::lfd::tracker::FailureTracker::new(
@@ -159,16 +277,10 @@ async fn main() -> anyhow::Result<()> {
                     );
                     let portscan_ban_secs = config.portscan.temp_ban_secs;
 
-                    let ignore_list = fwbull::lfd::ignore::IgnoreList::new(
-                        &config.lists.ignore_ips,
-                        config.lists.ignore_file.as_deref(),
-                    );
-                    let mut escalator = fwbull::lfd::escalation::BanEscalator::new(
-                        config.lfd.perm_block_enabled,
-                        config.lfd.perm_block_count,
-                        std::time::Duration::from_secs(config.lfd.perm_block_window_secs),
-                    );
-                    let deny_file_path = config.lists.deny_file.clone();
+                    let ignore_list_clone = ignore_list.clone();
+                    let escalator_clone = escalator.clone();
+                    let deny_file_clone = deny_file_path.clone();
+                    let bus_clone = event_bus.clone();
 
                     tokio::spawn(async move {
                         let b = NftablesBackend::new();
@@ -176,7 +288,7 @@ async fn main() -> anyhow::Result<()> {
                             .watch(|line| {
                                 // 1. LFD Auth failures check
                                 if let Some(event) = detector.detect(line) {
-                                    if ignore_list.is_ignored(event.ip) {
+                                    if ignore_list_clone.is_ignored(event.ip) {
                                         info!("LFD Notice: IP {} is in IGNORE list. Skipping ban.", event.ip);
                                         return;
                                     }
@@ -194,21 +306,34 @@ async fn main() -> anyhow::Result<()> {
                                             );
                                         }
                                         fwbull::lfd::tracker::TrackAction::BanTriggered(c) => {
-                                            let esc_action = escalator.record_temp_ban(event.ip);
                                             let ip_str = event.ip.to_string();
                                             let b_clone = b.clone();
                                             let t_name = table_name_clone.clone();
-                                            let d_path = deny_file_path.clone();
+                                            let d_path = deny_file_clone.clone();
+                                            let esc = escalator_clone.clone();
+                                            let service = event.service.clone();
+                                            let bus = bus_clone.clone();
+                                            let ports = event.ports.clone();
 
-                                            match esc_action {
-                                                fwbull::lfd::escalation::EscalationAction::PermanentBan(count) => {
-                                                    warn!(
-                                                        "🚨 LFD PERMANENT BAN: IP {} reached {} temporary bans. Promoting to PERMANENT DENY!",
-                                                        event.ip, count
-                                                    );
-                                                    let comment = format!("LFD permanent ban (repeated {} offender)", event.service);
-                                                    tokio::spawn(async move {
+                                            tokio::spawn(async move {
+                                                let esc_action = {
+                                                    let mut esc_guard = esc.lock().await;
+                                                    esc_guard.record_temp_ban(event.ip)
+                                                };
+
+                                                match esc_action {
+                                                    fwbull::lfd::escalation::EscalationAction::PermanentBan(count) => {
+                                                        warn!(
+                                                             "🚨 LFD PERMANENT BAN: IP {} reached {} temporary bans. Promoting to PERMANENT DENY!",
+                                                            event.ip, count
+                                                        );
+                                                        let comment = format!("LFD permanent ban (repeated {} offender)", service);
                                                         let _ = IpSetManager::remove_ip(&b_clone, &t_name, &ip_str, SetKind::TempDeny, None).await;
+                                                        if selective_ban && !ports.is_empty() {
+                                                            for &p in &ports {
+                                                                let _ = IpSetManager::remove_port_ban(&b_clone, &t_name, event.ip, p, false).await;
+                                                            }
+                                                        }
                                                         let _ = IpSetManager::add_ip(
                                                             &b_clone,
                                                             &t_name,
@@ -218,33 +343,67 @@ async fn main() -> anyhow::Result<()> {
                                                             Some(&comment),
                                                             d_path.as_deref(),
                                                         ).await;
-                                                    });
-                                                }
-                                                fwbull::lfd::escalation::EscalationAction::TempBan(ban_count, max_bans) => {
-                                                    warn!(
-                                                        "🚨 LFD TRIGGER: IP {} exceeded failure limit ({} attempts, ban {}/{}). Applying temporary ban for {}s!",
-                                                        event.ip, c, ban_count, max_bans, temp_ban_secs
-                                                    );
-                                                    let comment = format!("LFD brute force ({})", event.service);
-                                                    tokio::spawn(async move {
-                                                        if let Err(e) = IpSetManager::add_ip(
-                                                            &b_clone,
-                                                            &t_name,
-                                                            &ip_str,
-                                                            SetKind::TempDeny,
-                                                            Some(temp_ban_secs),
-                                                            Some(&comment),
-                                                            None,
-                                                        )
-                                                        .await
-                                                        {
-                                                            error!("Failed to apply LFD ban on {}: {}", ip_str, e);
+                                                        bus.publish(fwbull::events::SecurityEvent::permanent_ban(
+                                                            event.ip,
+                                                            service,
+                                                            count,
+                                                            comment,
+                                                        ));
+                                                    }
+                                                    fwbull::lfd::escalation::EscalationAction::TempBan(ban_count, max_bans) => {
+                                                        warn!(
+                                                            "🚨 LFD TRIGGER: IP {} exceeded failure limit ({} attempts, ban {}/{}). Applying temporary ban for {}s!",
+                                                            event.ip, c, ban_count, max_bans, temp_ban_secs
+                                                        );
+                                                        let comment = format!("LFD brute force ({})", service);
+
+                                                        if selective_ban && !ports.is_empty() {
+                                                            for &p in &ports {
+                                                                let _ = IpSetManager::add_port_ban(
+                                                                    &b_clone,
+                                                                    &t_name,
+                                                                    event.ip,
+                                                                    p,
+                                                                    false,
+                                                                    Some(temp_ban_secs),
+                                                                    Some(&comment),
+                                                                )
+                                                                .await;
+                                                            }
+                                                            info!("✅ LFD successfully banned {} on ports {:?} for {}s", ip_str, ports, temp_ban_secs);
+                                                            bus.publish(fwbull::events::SecurityEvent::temp_ban_with_ports(
+                                                                event.ip,
+                                                                service,
+                                                                ports,
+                                                                temp_ban_secs,
+                                                                comment,
+                                                            ));
                                                         } else {
-                                                            info!("✅ LFD successfully banned {} for {}s", ip_str, temp_ban_secs);
+                                                            if let Err(e) = IpSetManager::add_ip(
+                                                                &b_clone,
+                                                                &t_name,
+                                                                &ip_str,
+                                                                SetKind::TempDeny,
+                                                                Some(temp_ban_secs),
+                                                                Some(&comment),
+                                                                None,
+                                                            )
+                                                            .await
+                                                            {
+                                                                error!("Failed to apply LFD ban on {}: {}", ip_str, e);
+                                                            } else {
+                                                                info!("✅ LFD successfully banned {} for {}s", ip_str, temp_ban_secs);
+                                                                bus.publish(fwbull::events::SecurityEvent::temp_ban(
+                                                                    event.ip,
+                                                                    service,
+                                                                    temp_ban_secs,
+                                                                    comment,
+                                                                ));
+                                                            }
                                                         }
-                                                    });
+                                                    }
                                                 }
-                                            }
+                                            });
                                         }
                                     }
                                 }
@@ -252,7 +411,7 @@ async fn main() -> anyhow::Result<()> {
                                 // 2. Portscan detection check
                                 if portscan_enabled {
                                     if let Some(scan_event) = portscan_detector.detect(line) {
-                                        if ignore_list.is_ignored(scan_event.src_ip) {
+                                        if ignore_list_clone.is_ignored(scan_event.src_ip) {
                                             return;
                                         }
 
@@ -270,8 +429,10 @@ async fn main() -> anyhow::Result<()> {
                                             let comment = format!("Portscan detector (touched port {})", scan_event.dst_port);
                                             let b_clone = b.clone();
                                             let t_name = table_name_clone.clone();
+                                            let bus = bus_clone.clone();
+                                            let dst_port = scan_event.dst_port;
                                             tokio::spawn(async move {
-                                                let _ = IpSetManager::add_ip(
+                                                let res = IpSetManager::add_ip(
                                                     &b_clone,
                                                     &t_name,
                                                     &ip_str,
@@ -280,6 +441,14 @@ async fn main() -> anyhow::Result<()> {
                                                     Some(&comment),
                                                     None,
                                                 ).await;
+                                                if res.is_ok() {
+                                                    bus.publish(fwbull::events::SecurityEvent::portscan(
+                                                        scan_event.src_ip,
+                                                        vec![dst_port],
+                                                        portscan_ban_secs,
+                                                        comment,
+                                                    ));
+                                                }
                                             });
                                         }
                                     }
@@ -287,8 +456,173 @@ async fn main() -> anyhow::Result<()> {
                             })
                             .await;
                     });
-                } else {
-                    warn!("LFD is enabled but no valid log file was found.");
+                }
+
+                // 2. Custom log watchers
+                for custom_watcher in &config.lfd.watchers {
+                    info!(
+                        "Starting custom LFD watcher '{}' on log {:?}",
+                        custom_watcher.name, custom_watcher.log_path
+                    );
+                    let watcher = fwbull::lfd::watcher::LogWatcher::new(&custom_watcher.log_path);
+                    let detector = match fwbull::lfd::detector::AuthLogDetector::from_custom_rules(
+                        &custom_watcher.name,
+                        &custom_watcher.ports,
+                        &custom_watcher.rules,
+                    ) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            error!(
+                                "Failed to compile custom regex rules for watcher '{}': {}",
+                                custom_watcher.name, e
+                            );
+                            continue;
+                        }
+                    };
+
+                    let mut tracker = fwbull::lfd::tracker::FailureTracker::new(
+                        custom_watcher.max_failures,
+                        custom_watcher.failure_window(),
+                    );
+                    let temp_ban_secs = custom_watcher.temp_ban_secs;
+                    let table_name_clone = table_name.to_string();
+                    let ignore_list_clone = ignore_list.clone();
+                    let escalator_clone = escalator.clone();
+                    let deny_file_clone = deny_file_path.clone();
+                    let watcher_name = custom_watcher.name.clone();
+                    let bus_clone = event_bus.clone();
+
+                    tokio::spawn(async move {
+                        let b = NftablesBackend::new();
+                        let _ = watcher
+                            .watch(|line| {
+                                if let Some(event) = detector.detect(line) {
+                                    if ignore_list_clone.is_ignored(event.ip) {
+                                        info!(
+                                            "Watcher '{}': IP {} is in IGNORE list. Skipping ban.",
+                                            watcher_name, event.ip
+                                        );
+                                        return;
+                                    }
+
+                                    info!(
+                                        "Watcher '{}' Event: Threat detected from {} on rule {}",
+                                        watcher_name, event.ip, event.service
+                                    );
+                                    let action = tracker.record_failure(event.ip);
+                                    match action {
+                                        fwbull::lfd::tracker::TrackAction::UnderThreshold(c, max) => {
+                                            info!(
+                                                "Watcher '{}': IP {} triggered rule (count {}/{})",
+                                                watcher_name, event.ip, c, max
+                                            );
+                                        }
+                                        fwbull::lfd::tracker::TrackAction::BanTriggered(c) => {
+                                            let ip_str = event.ip.to_string();
+                                            let b_clone = b.clone();
+                                            let t_name = table_name_clone.clone();
+                                            let d_path = deny_file_clone.clone();
+                                            let esc = escalator_clone.clone();
+                                            let service = event.service.clone();
+                                            let w_name = watcher_name.clone();
+                                            let bus = bus_clone.clone();
+                                            let ports = event.ports.clone();
+
+                                            tokio::spawn(async move {
+                                                let esc_action = {
+                                                    let mut esc_guard = esc.lock().await;
+                                                    esc_guard.record_temp_ban(event.ip)
+                                                };
+
+                                                match esc_action {
+                                                    fwbull::lfd::escalation::EscalationAction::PermanentBan(count) => {
+                                                        warn!(
+                                                            "🚨 LFD PERMANENT BAN: IP {} reached {} temporary bans (via watcher '{}'). Promoting to PERMANENT DENY!",
+                                                            event.ip, count, w_name
+                                                        );
+                                                        let comment = format!("LFD permanent ban (repeated {} offender)", service);
+                                                        let _ = IpSetManager::remove_ip(&b_clone, &t_name, &ip_str, SetKind::TempDeny, None).await;
+                                                        if selective_ban && !ports.is_empty() {
+                                                            for &p in &ports {
+                                                                let _ = IpSetManager::remove_port_ban(&b_clone, &t_name, event.ip, p, false).await;
+                                                            }
+                                                        }
+                                                        let _ = IpSetManager::add_ip(
+                                                            &b_clone,
+                                                            &t_name,
+                                                            &ip_str,
+                                                            SetKind::Deny,
+                                                            None,
+                                                            Some(&comment),
+                                                            d_path.as_deref(),
+                                                        ).await;
+                                                        bus.publish(fwbull::events::SecurityEvent::permanent_ban(
+                                                            event.ip,
+                                                            service,
+                                                            count,
+                                                            comment,
+                                                        ));
+                                                    }
+                                                    fwbull::lfd::escalation::EscalationAction::TempBan(ban_count, max_bans) => {
+                                                        warn!(
+                                                            "🚨 LFD TRIGGER: IP {} exceeded failure limit ({} attempts, ban {}/{}) on watcher '{}'. Applying temporary ban for {}s!",
+                                                            event.ip, c, ban_count, max_bans, w_name, temp_ban_secs
+                                                        );
+                                                        let comment = format!("LFD {} ({})", w_name, service);
+
+                                                        if selective_ban && !ports.is_empty() {
+                                                            for &p in &ports {
+                                                                let _ = IpSetManager::add_port_ban(
+                                                                    &b_clone,
+                                                                    &t_name,
+                                                                    event.ip,
+                                                                    p,
+                                                                    false,
+                                                                    Some(temp_ban_secs),
+                                                                    Some(&comment),
+                                                                )
+                                                                .await;
+                                                            }
+                                                            info!("✅ LFD successfully banned {} on ports {:?} for {}s", ip_str, ports, temp_ban_secs);
+                                                            bus.publish(fwbull::events::SecurityEvent::temp_ban_with_ports(
+                                                                event.ip,
+                                                                service,
+                                                                ports,
+                                                                temp_ban_secs,
+                                                                comment,
+                                                            ));
+                                                        } else {
+                                                            if let Err(e) = IpSetManager::add_ip(
+                                                                &b_clone,
+                                                                &t_name,
+                                                                &ip_str,
+                                                                SetKind::TempDeny,
+                                                                Some(temp_ban_secs),
+                                                                Some(&comment),
+                                                                None,
+                                                            )
+                                                            .await
+                                                            {
+                                                                error!("Failed to apply LFD ban on {}: {}", ip_str, e);
+                                                            } else {
+                                                                info!("✅ LFD successfully banned {} for {}s", ip_str, temp_ban_secs);
+                                                                bus.publish(fwbull::events::SecurityEvent::temp_ban(
+                                                                    event.ip,
+                                                                    service,
+                                                                    temp_ban_secs,
+                                                                    comment,
+                                                                ));
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    }
+                                }
+                            })
+                            .await;
+                    });
                 }
             }
 
@@ -305,7 +639,29 @@ async fn main() -> anyhow::Result<()> {
 
 async fn start_firewall<B: FirewallBackend>(backend: &B, config: &FwConfig) -> anyhow::Result<()> {
     info!("Compiling and applying ruleset for table inet {}...", config.network.table_name);
-    let ruleset = RulesetBuilder::build(config);
+
+    let geoip_db = if config.geoip.enabled {
+        let mut db = fwbull::firewall::geoip::GeoIpDatabase::new();
+        let db_dir = config.geoip.db_path.clone().unwrap_or_else(|| {
+            let default_dir = PathBuf::from("/var/lib/fwbull/geoip");
+            if default_dir.exists() {
+                default_dir
+            } else {
+                PathBuf::from("/usr/share/fwbull/geoip")
+            }
+        });
+        if db_dir.exists() {
+            match db.load_from_dir(&db_dir) {
+                Ok(count) => info!("Loaded {} GeoIP CIDR networks from {:?}", count, db_dir),
+                Err(e) => warn!("Failed to load GeoIP database from {:?}: {}", db_dir, e),
+            }
+        }
+        Some(db)
+    } else {
+        None
+    };
+
+    let ruleset = RulesetBuilder::build_with_geoip(config, geoip_db.as_ref());
     let res = backend.apply_ruleset(&ruleset).await?;
 
     if !res.success {

@@ -14,3 +14,17 @@ O sistema DEVE processar linhas de log através de padrões de expressões regul
 #### Scenario: Detecção de usuário inválido no SSH
 - **WHEN** a linha contém `Invalid user admin from 203.0.113.88 port 54321`
 - **THEN** o detector identifica o evento e extrai o IP `203.0.113.88`.
+
+### Requirement: Suporte a regras de regex customizadas configuráveis
+O detector LFD DEVE permitir a injeção e avaliação de regras de expressões regulares customizadas definidas pelo usuário na configuração TOML, extraindo o endereço IP atacante através do grupo de captura nomeado `(?P<ip>...)` ou `(?<ip>...)`.
+
+#### Scenario: Detecção via regra de regex customizada de servidor Web
+- **WHEN** uma linha de log corresponde a uma regex customizada configurada contendo `(?P<ip>...)` (ex: tentativa de acesso ao `wp-login.php` ou `/xmlrpc.php`)
+- **THEN** o detector extrai o IP capturado e despacha um evento de falha associado ao nome da regra customizada.
+
+### Requirement: Associação de portas de serviço às detecções de falha
+O detector LFD DEVE associar as portas de serviço alvo (`ports`) ao evento de falha detectado para permitir que o subsistema de escalonamento e o firewall apliquem bloqueios seletivos apenas nas portas relevantes.
+
+#### Scenario: Detecção com portas de serviço vinculadas
+- **WHEN** um detector para o watcher `sshd` com portas `[22]` detecta uma falha de autenticação
+- **THEN** o evento de detecção gerado inclui as portas `[22]` como metadados do alvo para decisão de bloqueio seletivo ou global.

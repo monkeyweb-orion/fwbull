@@ -1,4 +1,5 @@
 use crate::config::{FwConfig, PortRange};
+use crate::firewall::geoip::GeoIpDatabase;
 use std::fmt::Write;
 
 /// Compiles a `FwConfig` into an atomic nftables ruleset script
@@ -6,8 +7,24 @@ pub struct RulesetBuilder;
 
 impl RulesetBuilder {
     pub fn build(config: &FwConfig) -> String {
+        Self::build_with_geoip(config, None)
+    }
+
+    pub fn build_with_geoip(config: &FwConfig, geoip_db: Option<&GeoIpDatabase>) -> String {
         let table_name = &config.network.table_name;
-        let mut out = String::with_capacity(2048);
+        let mut out = String::with_capacity(4096);
+
+        let cc_deny_cidrs = if config.geoip.enabled && !config.geoip.cc_deny.is_empty() {
+            geoip_db.map(|db| db.get_combined_cidrs(&config.geoip.cc_deny)).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        let cc_allow_cidrs = if config.geoip.enabled && !config.geoip.cc_allow.is_empty() {
+            geoip_db.map(|db| db.get_combined_cidrs(&config.geoip.cc_allow)).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
         // Header and Table definition
         writeln!(out, "#!/usr/sbin/nft -f").unwrap();
@@ -33,6 +50,45 @@ impl RulesetBuilder {
         writeln!(out, "        flags interval, timeout").unwrap();
         writeln!(out, "    }}").unwrap();
 
+        writeln!(out, "    set port_ban_tcp_v4 {{").unwrap();
+        writeln!(out, "        type ipv4_addr . inet_service").unwrap();
+        writeln!(out, "        flags timeout").unwrap();
+        writeln!(out, "    }}").unwrap();
+
+        writeln!(out, "    set port_ban_udp_v4 {{").unwrap();
+        writeln!(out, "        type ipv4_addr . inet_service").unwrap();
+        writeln!(out, "        flags timeout").unwrap();
+        writeln!(out, "    }}").unwrap();
+
+        if config.geoip.enabled {
+            if !config.geoip.cc_deny.is_empty() {
+                writeln!(out, "    set cc_deny_ipv4 {{").unwrap();
+                writeln!(out, "        type ipv4_addr").unwrap();
+                writeln!(out, "        flags interval").unwrap();
+                Self::render_set_elements(&mut out, &cc_deny_cidrs, false);
+                writeln!(out, "    }}").unwrap();
+            }
+
+            if !config.geoip.cc_allow.is_empty() {
+                writeln!(out, "    set cc_allow_ipv4 {{").unwrap();
+                writeln!(out, "        type ipv4_addr").unwrap();
+                writeln!(out, "        flags interval").unwrap();
+                Self::render_set_elements(&mut out, &cc_allow_cidrs, false);
+                writeln!(out, "    }}").unwrap();
+            }
+
+            for (idx, rule) in config.geoip.cc_allow_ports.iter().enumerate() {
+                let rule_cidrs = geoip_db
+                    .map(|db| db.get_combined_cidrs(&rule.countries))
+                    .unwrap_or_default();
+                writeln!(out, "    set cc_port_{}_v4 {{", idx).unwrap();
+                writeln!(out, "        type ipv4_addr").unwrap();
+                writeln!(out, "        flags interval").unwrap();
+                Self::render_set_elements(&mut out, &rule_cidrs, false);
+                writeln!(out, "    }}").unwrap();
+            }
+        }
+
         if config.network.enable_ipv6 {
             writeln!(out, "    set allow_ipv6 {{").unwrap();
             writeln!(out, "        type ipv6_addr").unwrap();
@@ -50,6 +106,45 @@ impl RulesetBuilder {
             writeln!(out, "        type ipv6_addr").unwrap();
             writeln!(out, "        flags interval, timeout").unwrap();
             writeln!(out, "    }}").unwrap();
+
+            writeln!(out, "    set port_ban_tcp_v6 {{").unwrap();
+            writeln!(out, "        type ipv6_addr . inet_service").unwrap();
+            writeln!(out, "        flags timeout").unwrap();
+            writeln!(out, "    }}").unwrap();
+
+            writeln!(out, "    set port_ban_udp_v6 {{").unwrap();
+            writeln!(out, "        type ipv6_addr . inet_service").unwrap();
+            writeln!(out, "        flags timeout").unwrap();
+            writeln!(out, "    }}").unwrap();
+
+            if config.geoip.enabled {
+                if !config.geoip.cc_deny.is_empty() {
+                    writeln!(out, "    set cc_deny_ipv6 {{").unwrap();
+                    writeln!(out, "        type ipv6_addr").unwrap();
+                    writeln!(out, "        flags interval").unwrap();
+                    Self::render_set_elements(&mut out, &cc_deny_cidrs, true);
+                    writeln!(out, "    }}").unwrap();
+                }
+
+                if !config.geoip.cc_allow.is_empty() {
+                    writeln!(out, "    set cc_allow_ipv6 {{").unwrap();
+                    writeln!(out, "        type ipv6_addr").unwrap();
+                    writeln!(out, "        flags interval").unwrap();
+                    Self::render_set_elements(&mut out, &cc_allow_cidrs, true);
+                    writeln!(out, "    }}").unwrap();
+                }
+
+                for (idx, rule) in config.geoip.cc_allow_ports.iter().enumerate() {
+                    let rule_cidrs = geoip_db
+                        .map(|db| db.get_combined_cidrs(&rule.countries))
+                        .unwrap_or_default();
+                    writeln!(out, "    set cc_port_{}_v6 {{", idx).unwrap();
+                    writeln!(out, "        type ipv6_addr").unwrap();
+                    writeln!(out, "        flags interval").unwrap();
+                    Self::render_set_elements(&mut out, &rule_cidrs, true);
+                    writeln!(out, "    }}").unwrap();
+                }
+            }
         }
 
         // 2. Input Chain
@@ -73,9 +168,43 @@ impl RulesetBuilder {
         writeln!(out, "        # Permanent and temporary denylists").unwrap();
         writeln!(out, "        ip saddr @deny_ipv4 drop").unwrap();
         writeln!(out, "        ip saddr @temp_deny_ipv4 drop").unwrap();
+        writeln!(out, "        ip saddr . tcp dport @port_ban_tcp_v4 drop").unwrap();
+        writeln!(out, "        ip saddr . udp dport @port_ban_udp_v4 drop").unwrap();
         if config.network.enable_ipv6 {
             writeln!(out, "        ip6 saddr @deny_ipv6 drop").unwrap();
             writeln!(out, "        ip6 saddr @temp_deny_ipv6 drop").unwrap();
+            writeln!(out, "        ip6 saddr . tcp dport @port_ban_tcp_v6 drop").unwrap();
+            writeln!(out, "        ip6 saddr . udp dport @port_ban_udp_v6 drop").unwrap();
+        }
+
+        // GeoIP Deny / Allow Filtering
+        if config.geoip.enabled {
+            if !config.geoip.cc_deny.is_empty() {
+                writeln!(out, "        # GeoIP CC Deny").unwrap();
+                writeln!(out, "        ip saddr @cc_deny_ipv4 drop").unwrap();
+                if config.network.enable_ipv6 {
+                    writeln!(out, "        ip6 saddr @cc_deny_ipv6 drop").unwrap();
+                }
+            }
+
+            if !config.geoip.cc_allow.is_empty() {
+                writeln!(out, "        # GeoIP CC Allow (drop if outside allowed countries)").unwrap();
+                writeln!(out, "        ip saddr != @cc_allow_ipv4 drop").unwrap();
+                if config.network.enable_ipv6 {
+                    writeln!(out, "        ip6 saddr != @cc_allow_ipv6 drop").unwrap();
+                }
+            }
+
+            for (idx, rule) in config.geoip.cc_allow_ports.iter().enumerate() {
+                if !rule.ports.is_empty() {
+                    let ports_str = Self::format_port_list(&rule.ports);
+                    writeln!(out, "        # GeoIP Port Restriction (ports: {})", ports_str).unwrap();
+                    writeln!(out, "        tcp dport {} ip saddr != @cc_port_{}_v4 drop", ports_str, idx).unwrap();
+                    if config.network.enable_ipv6 {
+                        writeln!(out, "        tcp dport {} ip6 saddr != @cc_port_{}_v6 drop", ports_str, idx).unwrap();
+                    }
+                }
+            }
         }
 
         // SYN Flood Protection
@@ -205,9 +334,46 @@ mod tests {
         assert!(ruleset.contains("set deny_ipv4 {"));
         assert!(ruleset.contains("10.0.0.0/8"));
         assert!(ruleset.contains("set temp_deny_ipv4 {"));
+        assert!(ruleset.contains("set port_ban_tcp_v4 {"));
+        assert!(ruleset.contains("ip saddr . tcp dport @port_ban_tcp_v4 drop"));
         assert!(ruleset.contains("tcp dport { 22, 80, 443 } accept"));
         assert!(ruleset.contains("udp dport 53 accept"));
         assert!(ruleset.contains("ct state established,related accept"));
         assert!(ruleset.contains("iif \"lo\" accept"));
+    }
+
+    #[test]
+    fn test_ruleset_builder_with_geoip() {
+        let mut cfg = FwConfig::default();
+        cfg.geoip.enabled = true;
+        cfg.geoip.cc_deny = vec!["CN".to_string(), "RU".to_string()];
+        cfg.geoip.cc_allow = vec!["BR".to_string(), "US".to_string()];
+        cfg.geoip.cc_allow_ports = vec![
+            crate::config::CcPortRule {
+                ports: vec![PortRange::single(22)],
+                countries: vec!["BR".to_string()],
+            }
+        ];
+
+        let mut db = GeoIpDatabase::new();
+        db.insert_cidr("CN", ipnet::IpNet::from_str("1.0.1.0/24").unwrap());
+        db.insert_cidr("RU", ipnet::IpNet::from_str("2.0.0.0/16").unwrap());
+        db.insert_cidr("BR", ipnet::IpNet::from_str("177.16.0.0/12").unwrap());
+        db.insert_cidr("US", ipnet::IpNet::from_str("8.8.8.0/24").unwrap());
+
+        let ruleset = RulesetBuilder::build_with_geoip(&cfg, Some(&db));
+
+        assert!(ruleset.contains("set cc_deny_ipv4 {"));
+        assert!(ruleset.contains("1.0.1.0/24"));
+        assert!(ruleset.contains("2.0.0.0/16"));
+
+        assert!(ruleset.contains("set cc_allow_ipv4 {"));
+        assert!(ruleset.contains("177.16.0.0/12"));
+        assert!(ruleset.contains("8.8.8.0/24"));
+
+        assert!(ruleset.contains("set cc_port_0_v4 {"));
+        assert!(ruleset.contains("ip saddr @cc_deny_ipv4 drop"));
+        assert!(ruleset.contains("ip saddr != @cc_allow_ipv4 drop"));
+        assert!(ruleset.contains("tcp dport 22 ip saddr != @cc_port_0_v4 drop"));
     }
 }

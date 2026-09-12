@@ -14,6 +14,8 @@ services:
     volumes:
       - ../../target/release/fwbull:/usr/local/sbin/fwbull:ro
       - ./server-config.toml:/etc/fwbull/fwbull.toml:ro
+      - ./notify_test.py:/etc/fwbull/plugins/notify_test.py:ro
+      - ./geoip:/etc/fwbull/geoip:ro
 
   fwbull-client:
     build:

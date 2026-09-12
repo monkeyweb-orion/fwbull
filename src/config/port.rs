@@ -47,6 +47,11 @@ impl PortRange {
         self.start == self.end
     }
 
+    /// Iterator over all ports in this range (inclusive)
+    pub fn ports(&self) -> std::ops::RangeInclusive<u16> {
+        self.start..=self.end
+    }
+
     /// Formats for nftables rule syntax (e.g. "80" or "8000-8080")
     pub fn to_nft_string(&self) -> String {
         if self.is_single() {

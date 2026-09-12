@@ -40,6 +40,16 @@ pub struct FwConfig {
     pub connlimit: ConnlimitConfig,
     #[serde(default)]
     pub portflood: PortfloodConfig,
+    #[serde(default)]
+    pub notifications: NotificationConfig,
+    #[serde(default)]
+    pub plugins: PluginConfig,
+    #[serde(default)]
+    pub dyndns: DynDnsConfig,
+    #[serde(default)]
+    pub geoip: GeoIpConfig,
+    #[serde(default)]
+    pub dirwatch: DirwatchConfig,
 }
 
 impl Default for FwConfig {
@@ -54,6 +64,11 @@ impl Default for FwConfig {
             synflood: SynfloodConfig::default(),
             connlimit: ConnlimitConfig::default(),
             portflood: PortfloodConfig::default(),
+            notifications: NotificationConfig::default(),
+            plugins: PluginConfig::default(),
+            dyndns: DynDnsConfig::default(),
+            geoip: GeoIpConfig::default(),
+            dirwatch: DirwatchConfig::default(),
         }
     }
 }
@@ -82,6 +97,23 @@ impl FwConfig {
 
         if !has_ssh && !self.general.testing_mode {
             tracing::warn!("Warning: Port 22 (SSH) is not explicitly listed in tcp_in and testing_mode is disabled!");
+        }
+
+        for watcher in &self.lfd.watchers {
+            for rule in &watcher.rules {
+                let re = regex::Regex::new(&rule.regex).map_err(|e| {
+                    ConfigError::Validation(format!(
+                        "Invalid regex in watcher '{}', rule '{}': {}",
+                        watcher.name, rule.name, e
+                    ))
+                })?;
+                if !re.capture_names().any(|name| name == Some("ip")) {
+                    return Err(ConfigError::Validation(format!(
+                        "Regex in watcher '{}', rule '{}' must contain named capture group '(?P<ip>...)'",
+                        watcher.name, rule.name
+                    )));
+                }
+            }
         }
 
         Ok(())
@@ -255,9 +287,47 @@ pub struct LfdConfig {
     #[serde(default = "default_perm_block_count")]
     pub perm_block_count: usize,
 
+    /// Enable selective port-specific bans (only block attacked ports instead of all server ports)
+    #[serde(default = "default_false")]
+    pub selective_ban: bool,
+
     /// Time window in seconds for counting temporary bans (default: 86400s = 24h)
     #[serde(default = "default_perm_block_window_secs")]
     pub perm_block_window_secs: u64,
+
+    /// Additional custom log watchers and regex rules
+    #[serde(default)]
+    pub watchers: Vec<CustomWatcherConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomRuleConfig {
+    pub name: String,
+    pub regex: String,
+    #[serde(default)]
+    pub ports: Vec<PortRange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomWatcherConfig {
+    pub name: String,
+    pub log_path: PathBuf,
+    #[serde(default)]
+    pub ports: Vec<PortRange>,
+    #[serde(default = "default_max_failures")]
+    pub max_failures: usize,
+    #[serde(default = "default_failure_window_secs")]
+    pub failure_window_secs: u64,
+    #[serde(default = "default_temp_ban_secs")]
+    pub temp_ban_secs: u64,
+    #[serde(default)]
+    pub rules: Vec<CustomRuleConfig>,
+}
+
+impl CustomWatcherConfig {
+    pub fn failure_window(&self) -> Duration {
+        Duration::from_secs(self.failure_window_secs)
+    }
 }
 
 impl Default for LfdConfig {
@@ -265,12 +335,14 @@ impl Default for LfdConfig {
         Self {
             enabled: default_true(),
             log_path: None,
+            selective_ban: default_false(),
             max_failures: default_max_failures(),
             failure_window_secs: default_failure_window_secs(),
             temp_ban_secs: default_temp_ban_secs(),
             perm_block_enabled: default_true(),
             perm_block_count: default_perm_block_count(),
             perm_block_window_secs: default_perm_block_window_secs(),
+            watchers: Vec::new(),
         }
     }
 }
@@ -420,6 +492,233 @@ impl Default for PortfloodConfig {
             window_secs: default_portflood_window_secs(),
         }
     }
+}
+
+/// Notification and Webhook configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NotificationConfig {
+    /// Enable notifications
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// HTTP Webhook URL (e.g. Discord, Slack, custom SIEM)
+    pub webhook_url: Option<String>,
+
+    /// Events to dispatch to webhook (e.g. ["temp_ban", "permanent_ban", "unban", "portscan"])
+    #[serde(default)]
+    pub webhook_events: Vec<String>,
+
+    /// Timeout in seconds for webhook delivery
+    #[serde(default = "default_webhook_timeout_secs")]
+    pub webhook_timeout_secs: u64,
+
+    /// Script or command to execute when an IP is banned (supports placeholders {ip}, {service}, {reason})
+    pub on_ban: Option<String>,
+
+    /// Script or command to execute when an IP is unbanned
+    pub on_unban: Option<String>,
+
+    /// Script or command to execute when a port scan is detected
+    pub on_portscan: Option<String>,
+
+    /// Timeout in seconds for script execution
+    #[serde(default = "default_script_timeout_secs")]
+    pub script_timeout_secs: u64,
+
+    /// Maximum concurrent script processes
+    #[serde(default = "default_max_concurrent_scripts")]
+    pub max_concurrent_scripts: usize,
+}
+
+impl Default for NotificationConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            webhook_url: None,
+            webhook_events: Vec::new(),
+            webhook_timeout_secs: default_webhook_timeout_secs(),
+            on_ban: None,
+            on_unban: None,
+            on_portscan: None,
+            script_timeout_secs: default_script_timeout_secs(),
+            max_concurrent_scripts: default_max_concurrent_scripts(),
+        }
+    }
+}
+
+/// External Plugins & IPC Configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PluginConfig {
+    /// Enable Unix domain socket IPC for external plugins and daemons
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Path to Unix domain socket for real-time NDJSON event streaming (default: "/run/fwbull/events.sock")
+    pub events_socket: Option<PathBuf>,
+
+    /// Path to Unix domain socket for external control commands (default: "/run/fwbull/control.sock")
+    pub control_socket: Option<PathBuf>,
+}
+
+impl Default for PluginConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            events_socket: Some(PathBuf::from("/run/fwbull/events.sock")),
+            control_socket: Some(PathBuf::from("/run/fwbull/control.sock")),
+        }
+    }
+}
+
+/// Dynamic DNS (DynDNS) resolution and sync configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DynDnsConfig {
+    /// Enable Dynamic DNS resolution worker
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// List of dynamic hostnames to monitor (e.g. ["admin.duckdns.org", "vpn.example.com"])
+    #[serde(default)]
+    pub hosts: Vec<String>,
+
+    /// Polling interval in seconds (default: 300s = 5 minutes)
+    #[serde(default = "default_dyndns_interval_secs")]
+    pub interval_secs: u64,
+}
+
+impl Default for DynDnsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            hosts: Vec::new(),
+            interval_secs: default_dyndns_interval_secs(),
+        }
+    }
+}
+
+impl DynDnsConfig {
+    pub fn interval(&self) -> Duration {
+        Duration::from_secs(self.interval_secs)
+    }
+}
+
+/// GeoIP Country-Code Packet Filtering configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GeoIpConfig {
+    /// Enable GeoIP country-based filtering
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// List of ISO 3166-1 alpha-2 country codes to deny globally (e.g. ["CN", "RU"])
+    #[serde(default)]
+    pub cc_deny: Vec<String>,
+
+    /// List of ISO 3166-1 alpha-2 country codes to allow globally (if non-empty, only these countries are permitted)
+    #[serde(default)]
+    pub cc_allow: Vec<String>,
+
+    /// Port-specific country access restrictions
+    #[serde(default)]
+    pub cc_allow_ports: Vec<CcPortRule>,
+
+    /// Path to GeoIP CIDR database directory (default: "/var/lib/fwbull/geoip" or "/usr/share/fwbull/geoip")
+    pub db_path: Option<PathBuf>,
+}
+
+impl Default for GeoIpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            cc_deny: Vec::new(),
+            cc_allow: Vec::new(),
+            cc_allow_ports: Vec::new(),
+            db_path: None,
+        }
+    }
+}
+
+/// Port-specific Country Code rule mapping
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CcPortRule {
+    /// Destination ports to restrict
+    #[serde(default)]
+    pub ports: Vec<PortRange>,
+
+    /// Allowed country ISO codes for the specified ports (e.g. ["BR", "US"])
+    #[serde(default)]
+    pub countries: Vec<String>,
+}
+
+/// Real-time Directory and Exploit Watcher configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirwatchConfig {
+    /// Enable real-time directory and exploit monitoring
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Directories to monitor for suspicious files (default: ["/tmp", "/dev/shm", "/var/tmp"])
+    #[serde(default = "default_dirwatch_paths")]
+    pub paths: Vec<PathBuf>,
+
+    /// Automatically neutralize permissions (`chmod 0000`) on detected exploit/script files
+    #[serde(default = "default_true")]
+    pub quarantine: bool,
+
+    /// File extensions considered suspicious in temporary directories (default: ["php", "py", "sh", "pl", "cgi", "so", "exe"])
+    #[serde(default = "default_dirwatch_extensions")]
+    pub scan_extensions: Vec<String>,
+
+    /// Inspect first 4 bytes of newly created files for ELF magic header (0x7F 'E' 'L' 'F')
+    #[serde(default = "default_true")]
+    pub check_elf: bool,
+}
+
+impl Default for DirwatchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            paths: default_dirwatch_paths(),
+            quarantine: default_true(),
+            scan_extensions: default_dirwatch_extensions(),
+            check_elf: default_true(),
+        }
+    }
+}
+
+fn default_dirwatch_paths() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/tmp"),
+        PathBuf::from("/dev/shm"),
+        PathBuf::from("/var/tmp"),
+    ]
+}
+
+fn default_dirwatch_extensions() -> Vec<String> {
+    vec![
+        "php".to_string(),
+        "py".to_string(),
+        "sh".to_string(),
+        "pl".to_string(),
+        "cgi".to_string(),
+        "so".to_string(),
+        "exe".to_string(),
+    ]
+}
+
+fn default_dyndns_interval_secs() -> u64 {
+    300
+}
+
+fn default_webhook_timeout_secs() -> u64 {
+    5
+}
+
+fn default_script_timeout_secs() -> u64 {
+    10
+}
+
+fn default_max_concurrent_scripts() -> usize {
+    5
 }
 
 fn default_false() -> bool {
@@ -582,5 +881,76 @@ mod tests {
         assert!(cfg.general.testing_mode);
         assert_eq!(cfg.network.table_name, "fwbull");
         assert!(cfg.ports.tcp_in.contains(&PortRange::single(22)));
+        assert!(!cfg.lfd.selective_ban);
+        assert!(!cfg.dyndns.enabled);
+    }
+
+    #[test]
+    fn test_dyndns_and_selective_ban_config() {
+        let toml_str = r#"
+        [lfd]
+        selective_ban = true
+
+        [[lfd.watchers]]
+        name = "custom-web"
+        log_path = "/var/log/nginx/access.log"
+        ports = [80, 443]
+        max_failures = 10
+        rules = [
+            { name = "wp-login", regex = "POST /wp-login.php .* (?P<ip>[0-9.]+)", ports = [80] }
+        ]
+
+        [dyndns]
+        enabled = true
+        hosts = ["admin.duckdns.org", "vpn.example.com"]
+        interval_secs = 60
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.lfd.selective_ban);
+        assert_eq!(cfg.lfd.watchers.len(), 1);
+        assert_eq!(cfg.lfd.watchers[0].ports, vec![PortRange::single(80), PortRange::single(443)]);
+        assert_eq!(cfg.lfd.watchers[0].rules[0].ports, vec![PortRange::single(80)]);
+        assert!(cfg.dyndns.enabled);
+        assert_eq!(cfg.dyndns.hosts.len(), 2);
+        assert_eq!(cfg.dyndns.interval_secs, 60);
+    }
+
+    #[test]
+    fn test_geoip_and_dirwatch_config() {
+        let toml_str = r#"
+        [geoip]
+        enabled = true
+        cc_deny = ["CN", "RU"]
+        cc_allow = ["BR", "US"]
+        
+        [[geoip.cc_allow_ports]]
+        ports = [22, "8080-8090"]
+        countries = ["BR"]
+
+        [dirwatch]
+        enabled = true
+        paths = ["/tmp", "/dev/shm"]
+        quarantine = true
+        scan_extensions = ["php", "sh", "py"]
+        check_elf = true
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.geoip.enabled);
+        assert_eq!(cfg.geoip.cc_deny, vec!["CN", "RU"]);
+        assert_eq!(cfg.geoip.cc_allow, vec!["BR", "US"]);
+        assert_eq!(cfg.geoip.cc_allow_ports.len(), 1);
+        assert_eq!(cfg.geoip.cc_allow_ports[0].countries, vec!["BR"]);
+        assert_eq!(
+            cfg.geoip.cc_allow_ports[0].ports,
+            vec![PortRange::single(22), PortRange::range(8080, 8090).unwrap()]
+        );
+
+        assert!(cfg.dirwatch.enabled);
+        assert_eq!(cfg.dirwatch.paths, vec![PathBuf::from("/tmp"), PathBuf::from("/dev/shm")]);
+        assert!(cfg.dirwatch.quarantine);
+        assert_eq!(cfg.dirwatch.scan_extensions, vec!["php", "sh", "py"]);
+        assert!(cfg.dirwatch.check_elf);
     }
 }

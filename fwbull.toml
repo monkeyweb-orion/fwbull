@@ -53,6 +53,29 @@ perm_block_enabled = true
 perm_block_count = 4
 perm_block_window_secs = 86400
 
+# Additional custom log watchers (Nginx, ProFTPD, custom app logs)
+# [[lfd.watchers]]
+# name = "nginx-access"
+# log_path = "/var/log/nginx/access.log"
+# max_failures = 10
+# failure_window_secs = 60
+# temp_ban_secs = 7200
+# rules = [
+#   { name = "wp-login", regex = '(?P<ip>\S+) - - \[.*?\] "POST /wp-login\.php' },
+#   { name = "xmlrpc-attack", regex = '(?P<ip>\S+) - - \[.*?\] "POST /xmlrpc\.php' },
+#   { name = "dotfile-probe", regex = '(?P<ip>\S+) - - \[.*?\] "GET /\.(?:env|git|aws)' }
+# ]
+
+# [[lfd.watchers]]
+# name = "proftpd"
+# log_path = "/var/log/proftpd/proftpd.log"
+# max_failures = 3
+# failure_window_secs = 300
+# temp_ban_secs = 3600
+# rules = [
+#   { name = "ftp-login-fail", regex = 'USER \S+ \(Login failed\): .* \[(?P<ip>[0-9a-fA-F\.\:]+)\]' }
+# ]
+
 [portscan]
 # Port Scan Detection (Port Tracking)
 enabled = true

@@ -29,3 +29,17 @@ O sistema DEVE fornecer um modo de teste (`testing_mode = true`) que desativa as
 #### Scenario: Execução em modo de teste
 - **WHEN** o firewall é iniciado com `testing_mode = true`
 - **THEN** o sistema programa um timer de rollback para reverter as regras e avisa o operador no log.
+
+### Requirement: Regras dinâmicas para bloqueios seletivos por porta
+O compilador de ruleset DEVE gerar regras de firewall que interceptam pacotes combinando os sets de IPs banidos por porta com as portas de destino configuradas antes da avaliação das portas permitidas (`tcp_in`, `udp_in`).
+
+#### Scenario: Compilação de regras de bloqueio seletivo
+- **WHEN** o firewall é iniciado com suporte a bloqueio seletivo
+- **THEN** o ruleset compilado inclui regras descartando conexões com origem no set de IPs banidos seletivos para suas respectivas portas de destino.
+
+### Requirement: Regras de filtragem baseadas em conjuntos GeoIP
+O compilador de ruleset DEVE gerar sets e regras de filtragem baseadas em país (`cc_deny_ipv4`, `cc_deny_ipv6`, `cc_allow_ipv4`, `cc_allow_ipv6`) antes da avaliação das regras gerais de portas, descartando imediatamente tráfego de países em `cc_deny`.
+
+#### Scenario: Compilação de regras de descarte por país
+- **WHEN** a configuração define países na lista `cc_deny`
+- **THEN** o ruleset compilado inclui regras `ip saddr @cc_deny_ipv4 drop` e `ip6 saddr @cc_deny_ipv6 drop` na chain de input.

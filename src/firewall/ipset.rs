@@ -102,6 +102,54 @@ impl IpSetManager {
         Ok(())
     }
 
+    /// Add a port-specific ban for an IP on a specific port (TCP or UDP)
+    pub async fn add_port_ban<B: FirewallBackend>(
+        backend: &B,
+        table_name: &str,
+        ip: std::net::IpAddr,
+        port: u16,
+        is_udp: bool,
+        timeout_secs: Option<u64>,
+        comment: Option<&str>,
+    ) -> Result<()> {
+        let is_ipv6 = ip.is_ipv6();
+        let set_name = match (is_ipv6, is_udp) {
+            (false, false) => "port_ban_tcp_v4",
+            (false, true) => "port_ban_udp_v4",
+            (true, false) => "port_ban_tcp_v6",
+            (true, true) => "port_ban_udp_v6",
+        };
+        let element = format!("{} . {}", ip, port);
+        backend
+            .add_set_element("inet", table_name, set_name, &element, timeout_secs, comment)
+            .await
+            .with_context(|| format!("Failed to add {}:{} to nftables set {}", ip, port, set_name))?;
+        Ok(())
+    }
+
+    /// Remove a port-specific ban for an IP on a specific port
+    pub async fn remove_port_ban<B: FirewallBackend>(
+        backend: &B,
+        table_name: &str,
+        ip: std::net::IpAddr,
+        port: u16,
+        is_udp: bool,
+    ) -> Result<()> {
+        let is_ipv6 = ip.is_ipv6();
+        let set_name = match (is_ipv6, is_udp) {
+            (false, false) => "port_ban_tcp_v4",
+            (false, true) => "port_ban_udp_v4",
+            (true, false) => "port_ban_tcp_v6",
+            (true, true) => "port_ban_udp_v6",
+        };
+        let element = format!("{} . {}", ip, port);
+        backend
+            .delete_set_element("inet", table_name, set_name, &element)
+            .await
+            .with_context(|| format!("Failed to remove {}:{} from nftables set {}", ip, port, set_name))?;
+        Ok(())
+    }
+
     fn append_to_file(path: &Path, ip_str: &str, comment: Option<&str>) -> Result<()> {
         let mut file = OpenOptions::new()
             .create(true)
@@ -231,5 +279,30 @@ mod tests {
         assert_eq!(added[0].0, "temp_deny_ipv4");
         assert_eq!(added[0].1, "203.0.113.5/32");
         assert_eq!(added[0].2, Some(300));
+    }
+
+    #[tokio::test]
+    async fn test_port_ban() {
+        let mock = MockBackend::new();
+        let ip: std::net::IpAddr = "198.51.100.44".parse().unwrap();
+        IpSetManager::add_port_ban(&mock, "fwbull", ip, 22, false, Some(1800), Some("ssh brute"))
+            .await
+            .unwrap();
+
+        let added = mock.added.lock().unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].0, "port_ban_tcp_v4");
+        assert_eq!(added[0].1, "198.51.100.44 . 22");
+        assert_eq!(added[0].2, Some(1800));
+        drop(added);
+
+        IpSetManager::remove_port_ban(&mock, "fwbull", ip, 22, false)
+            .await
+            .unwrap();
+
+        let deleted = mock.deleted.lock().unwrap();
+        assert_eq!(deleted.len(), 1);
+        assert_eq!(deleted[0].0, "port_ban_tcp_v4");
+        assert_eq!(deleted[0].1, "198.51.100.44 . 22");
     }
 }
