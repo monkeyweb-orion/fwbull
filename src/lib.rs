@@ -8,4 +8,8 @@ pub mod events;
 pub mod service;
 pub mod cluster;
 pub mod auth;
+pub mod metrics;
+pub mod threat_intel;
+pub mod edge;
+pub mod api;
 

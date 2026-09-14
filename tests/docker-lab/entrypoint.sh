@@ -18,12 +18,18 @@ service ssh start
 # Start Nginx
 service nginx start
 
+# Create local mock threat intelligence feed
+echo "172.28.0.235/32 ; Test Malicious Threat Feed Subnet" > /var/www/html/threat_feed.txt
+
+# Ensure runtime directory exists
+mkdir -p /run/fwbull /etc/fwbull/plugins
+
 echo "[*] Server container initialized with SSH and Nginx."
 echo "[*] Starting fwbull daemon..."
 
 # Start fwbull daemon
 if [[ -f /usr/local/sbin/fwbull ]]; then
-    exec /usr/local/sbin/fwbull daemon
+    exec /usr/local/sbin/fwbull -c /etc/fwbull/fwbull.toml daemon
 else
     echo "[-] /usr/local/sbin/fwbull not found, keeping container alive."
     exec tail -f /dev/null

@@ -1,0 +1,158 @@
+.TH FWBULL.TOML 5 "September 2026" "fwbull 0.1.0" "File Formats Manual"
+.SH NAME
+fwbull.toml \- Configuration file format for fwbull Linux firewall and LFD daemon
+.SH DESCRIPTION
+\fBfwbull.toml\fR is the primary configuration file for the \fBfwbull\fR firewall suite. It uses the TOML (Tom's Obvious Minimal Language) format and is structured into distinct functional sections.
+.SH SECTIONS
+.SS [general]
+Controls core operational modes, safety rollbacks, and packet drop logging.
+.TP
+.B testing_mode \fR(\fIboolean\fR, default: \fBfalse\fR)
+When enabled, firewall rules are automatically rolled back after \fBtesting_timeout_secs\fR to prevent accidental administrator SSH lockouts.
+.TP
+.B testing_timeout_secs \fR(\fIinteger\fR, default: \fB300\fR)
+Duration in seconds before testing mode triggers an automatic flush and rule revert.
+.TP
+.B log_dropped_packets \fR(\fIboolean\fR, default: \fBtrue\fR)
+Enables kernel logging for dropped incoming packets.
+.TP
+.B log_prefix \fR(\fIstring\fR, default: \fB"fwbull-drop: "\fR)
+Syslog / journald prefix attached to dropped packet log lines.
+
+.SS [ports]
+Specifies inbound and outbound allowed network ports and ICMP ping behavior.
+.TP
+.B tcp_in \fR(\fIarray of integers or strings\fR, default: \fB[22, 80, 443]\fR)
+Allowed incoming TCP ports (e.g. \fI[22, 80, 443, "8000-8080"]\fR).
+.TP
+.B tcp_out \fR(\fIarray of integers or strings\fR, default: \fB[22, 53, 80, 443]\fR)
+Allowed outgoing TCP ports.
+.TP
+.B udp_in \fR(\fIarray of integers or strings\fR, default: \fB[53]\fR)
+Allowed incoming UDP ports.
+.TP
+.B udp_out \fR(\fIarray of integers or strings\fR, default: \fB[53, 123]\fR)
+Allowed outgoing UDP ports.
+.TP
+.B icmp_in \fR(\fIboolean\fR, default: \fBtrue\fR)
+Accept incoming ICMP Echo Requests (ping).
+.TP
+.B icmp_out \fR(\fIboolean\fR, default: \fBtrue\fR)
+Allow outbound ICMP traffic.
+
+.SS [lfd]
+Configures the asynchronous Login Failure Daemon (LFD).
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBtrue\fR)
+Enable or disable the LFD log monitoring service.
+.TP
+.B log_path \fR(\fIstring\fR, optional)
+Custom authentication log file path (defaults to auto-detecting \fI/var/log/auth.log\fR or \fI/var/log/secure\fR).
+.TP
+.B max_failures \fR(\fIinteger\fR, default: \fB5\fR)
+Number of failed authentication attempts within \fBfailure_window_secs\fR before triggering a temporary ban.
+.TP
+.B failure_window_secs \fR(\fIinteger\fR, default: \fB300\fR)
+Sliding time window in seconds for counting authentication failures.
+.TP
+.B temp_ban_secs \fR(\fIinteger\fR, default: \fB3600\fR)
+Duration in seconds for temporary bans applied via native nftables set timeouts.
+.TP
+.B perm_block_enabled \fR(\fIboolean\fR, default: \fBtrue\fR)
+Enable automatic escalation of recurring offenders to permanent bans.
+.TP
+.B perm_block_count \fR(\fIinteger\fR, default: \fB3\fR)
+Number of temporary bans within \fBperm_block_window_secs\fR before escalating to a permanent ban.
+.TP
+.B selective_ban \fR(\fIboolean\fR, default: \fBfalse\fR)
+When true, only blocks the specific port being attacked instead of all host ports.
+
+.SS [synflood]
+Mitigates TCP SYN flood attacks.
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBfalse\fR)
+Enables rate limiting for TCP SYN packets.
+.TP
+.B rate \fR(\fIstring\fR, default: \fB"100/second"\fR)
+Maximum accepted SYN packet rate.
+.TP
+.B burst \fR(\fIinteger\fR, default: \fB150\fR)
+Maximum burst allowance.
+
+.SS [cluster]
+HMAC-SHA256 authenticated UDP cluster mesh for real-time ban sharing.
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBfalse\fR)
+Enables peer-to-peer cluster mesh synchronization.
+.TP
+.B node_id \fR(\fIstring\fR)
+Unique cluster node identifier.
+.TP
+.B bind_addr \fR(\fIstring\fR, default: \fB"0.0.0.0:9876"\fR)
+UDP listen address.
+.TP
+.B cluster_secret \fR(\fIstring\fR)
+Shared pre-shared key for packet signature and verification.
+
+.SS [metrics]
+Embedded Prometheus metrics HTTP exporter.
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBfalse\fR)
+Enables the internal HTTP metrics exporter server.
+.TP
+.B bind_addr \fR(\fIstring\fR, default: \fB"127.0.0.1:9100"\fR)
+IP address and port to bind the HTTP listener.
+.TP
+.B path \fR(\fIstring\fR, default: \fB"/metrics"\fR)
+HTTP request path to serve Prometheus metrics.
+
+.SS [threat_intel]
+Dynamic blocklist feeds and AbuseIPDB integration.
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBfalse\fR)
+Enables dynamic threat intelligence synchronization and kernel sets.
+.TP
+.B sync_interval_secs \fR(\fIinteger\fR, default: \fB43200\fR)
+Interval in seconds between feed updates (default: 12 hours).
+.TP
+.B download_timeout_secs \fR(\fIinteger\fR, default: \fB15\fR)
+HTTP timeout in seconds for downloading feeds.
+.TP
+.B [[threat_intel.feeds]]
+List of threat feed tables with \fBname\fR, \fBurl\fR, and \fBenabled\fR.
+.TP
+.B [threat_intel.abuseipdb]
+AbuseIPDB configuration with \fBenabled\fR, \fBapi_key\fR, \fBauto_report\fR, and \fBconfidence_threshold\fR.
+
+.SS [cloudflare]
+Cloudflare Edge WAF and IP Access Rules synchronization.
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBfalse\fR)
+Enables edge rule push to Cloudflare v4 API.
+.TP
+.B api_token \fR(\fIstring\fR)
+Cloudflare API Token with Firewall permissions.
+.TP
+.B zone_id \fR(\fIstring\fR)
+Target Cloudflare Zone ID.
+.TP
+.B mode \fR(\fIstring\fR, default: \fB"block"\fR)
+Action applied at edge (\fBblock\fR, \fBchallenge\fR, \fBjs_challenge\fR).
+
+.SS [api]
+Embedded Admin REST API server for control panels.
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBfalse\fR)
+Enables the internal HTTP REST API listener.
+.TP
+.B bind_addr \fR(\fIstring\fR, default: \fB"127.0.0.1:8080"\fR)
+IP address and port to bind the HTTP API.
+.TP
+.B auth_token \fR(\fIstring\fR)
+Bearer token required in HTTP \fBAuthorization\fR header.
+
+.SH SEE ALSO
+.BR fwbull (8),
+.BR nft (8)
+.SH AUTHORS
+fwbull team (https://github.com/your-org/fwbull)

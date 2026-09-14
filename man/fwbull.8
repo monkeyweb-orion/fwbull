@@ -1,0 +1,106 @@
+.TH FWBULL 8 "September 2026" "fwbull 0.1.0" "System Administration Commands"
+.SH NAME
+fwbull \- High-performance, resource-efficient host firewall for Linux using nftables
+.SH SYNOPSIS
+.B fwbull
+[\fIOPTIONS\fR]
+.br
+.B fwbull
+[\fIQUICK_FLAGS\fR]
+.br
+.B fwbull
+\fICOMMAND\fR [\fICOMMAND_OPTIONS\fR]
+.SH DESCRIPTION
+\fBfwbull\fR is an ultra-fast host-based firewall and intrusion prevention system written in Rust, engineered as a modern replacement for CSF (ConfigServer Security & Firewall) and Fail2ban. It leverages native Linux \fBnftables\fR for atomic transaction rule updates, $O(1)$ set lookups, dynamic kernel timeouts, asynchronous login failure monitoring (LFD), live socket auditing, and cluster mesh synchronization with a minimal resource footprint (<15MB RSS RAM).
+.SH OPTIONS
+.TP
+\fB\-c\fR, \fB\-\-config\fR \fIFILE\fR
+Path to configuration file (defaults to \fI/etc/fwbull/fwbull.toml\fR or \fI./fwbull.toml\fR).
+.TP
+\fB\-s\fR, \fB\-\-status\fR
+Quickly display current firewall status and set element summaries.
+.SH QUICK FLAGS
+.TP
+\fB\-d\fR, \fB\-\-deny\fR \fIIP\fR [\fICOMMENT\fR]
+Permanently deny an IP or CIDR network and optionally save to the persistent deny list with a descriptive comment.
+.TP
+\fB\-a\fR, \fB\-\-allow\fR \fIIP\fR [\fICOMMENT\fR]
+Explicitly whitelist an IP or CIDR network and optionally save to the persistent allow list.
+.TP
+\fB\-t\fR, \fB\-\-temp-deny\fR \fIIP\fR \fISECONDS\fR [\fICOMMENT\fR]
+Temporarily ban an IP in nftables with native kernel set timeout for \fISECONDS\fR duration.
+.TP
+\fB\-r\fR, \fB\-\-remove\fR \fIIP\fR
+Remove an IP from allow, permanent deny, and temporary ban sets simultaneously.
+.SH SUBCOMMANDS
+.TP
+\fBstart\fR [\fB\-\-force\fR]
+Compile and atomically apply the firewall ruleset in nftables. If \fB\-\-force\fR is specified, testing mode rollback is bypassed.
+.TP
+\fBstop\fR
+Flush and delete the entire \fBinet fwbull\fR table, restoring unrestricted network access.
+.TP
+\fBrestart\fR
+Atomically flush and reload the firewall ruleset from configuration.
+.TP
+\fBstatus\fR
+Display active firewall status, rule counts, kernel packet drops, and active ban statistics.
+.TP
+\fBlist\fR
+List active IP elements and subnets present in allow, permanent deny, and temporary ban sets.
+.TP
+\fBaudit\fR (\fBcheck\-ports\fR)
+Inspect live listening TCP/UDP sockets from \fI/proc/net/*\fR and compare against configured firewall rules, detecting unprotected exposed services or unused open ports.
+.TP
+\fBdry\-run\fR
+Compile and print the complete \fBnftables\fR ruleset syntax to stdout without applying changes to the Linux kernel.
+.TP
+\fBdaemon\fR
+Run the continuous background protection daemon (LFD log watchers, portscan detector, dirwatch, process watchdog, cluster mesh synchronization, and dynamic port knocking).
+.TP
+\fBcompletions\fR \fISHELL\fR
+Generate shell autocompletion script to stdout for the specified shell (\fBbash\fR, \fBzsh\fR, \fBfish\fR, \fBpowershell\fR, or \fBelvish\fR).
+.TP
+\fBimport\-csf\fR [\fB\-\-dry\-run\fR] [\fB\-o\fR \fIOUTPUT\fR] [\fB\-\-include\-lists\fR] \fICSF_CONF_PATH\fR
+Parse and convert legacy ConfigServer Security & Firewall configuration (\fIcsf.conf\fR, \fIcsf.deny\fR, \fIcsf.allow\fR) into native \fBfwbull.toml\fR format.
+.SH EXAMPLES
+.TP
+Apply firewall rules atomically:
+.B sudo fwbull start
+.TP
+Permanently ban an attacking IP:
+.B sudo fwbull \-d 198.51.100.25 "Malicious brute force on SSH"
+.TP
+Temporarily ban an IP for 2 hours (7200 seconds):
+.B sudo fwbull \-t 203.0.113.10 7200 "Probe scanning"
+.TP
+Whitelist an office IP:
+.B sudo fwbull \-a 192.0.2.50 "HQ Office VPN"
+.TP
+Audit open listening sockets:
+.B sudo fwbull audit
+.TP
+Generate Bash completion:
+.B fwbull completions bash > /usr/share/bash-completion/completions/fwbull
+.TP
+Migrate from CSF:
+.B sudo fwbull import-csf /etc/csf/csf.conf \-\-dry\-run
+.SH FILES
+.I /etc/fwbull/fwbull.toml
+.RS
+Primary configuration file.
+.RE
+.I /etc/fwbull/deny.ips
+.RS
+Persistent denied IP addresses and CIDRs.
+.RE
+.I /etc/fwbull/allow.ips
+.RS
+Persistent allowed IP addresses and CIDRs.
+.RE
+.SH SEE ALSO
+.BR fwbull.toml (5),
+.BR nft (8),
+.BR systemctl (1)
+.SH AUTHORS
+fwbull team (https://github.com/your-org/fwbull)

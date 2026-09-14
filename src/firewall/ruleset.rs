@@ -60,6 +60,11 @@ impl RulesetBuilder {
         writeln!(out, "        flags timeout").unwrap();
         writeln!(out, "    }}").unwrap();
 
+        writeln!(out, "    set threat_feed_ipv4 {{").unwrap();
+        writeln!(out, "        type ipv4_addr").unwrap();
+        writeln!(out, "        flags interval").unwrap();
+        writeln!(out, "    }}").unwrap();
+
         if config.geoip.enabled {
             if !config.geoip.cc_deny.is_empty() {
                 writeln!(out, "    set cc_deny_ipv4 {{").unwrap();
@@ -115,6 +120,11 @@ impl RulesetBuilder {
             writeln!(out, "    set port_ban_udp_v6 {{").unwrap();
             writeln!(out, "        type ipv6_addr . inet_service").unwrap();
             writeln!(out, "        flags timeout").unwrap();
+            writeln!(out, "    }}").unwrap();
+
+            writeln!(out, "    set threat_feed_ipv6 {{").unwrap();
+            writeln!(out, "        type ipv6_addr").unwrap();
+            writeln!(out, "        flags interval").unwrap();
             writeln!(out, "    }}").unwrap();
 
             if config.geoip.enabled {
@@ -183,6 +193,13 @@ impl RulesetBuilder {
             writeln!(out, "        ip6 saddr @temp_deny_ipv6 drop").unwrap();
             writeln!(out, "        ip6 saddr . tcp dport @port_ban_tcp_v6 drop").unwrap();
             writeln!(out, "        ip6 saddr . udp dport @port_ban_udp_v6 drop").unwrap();
+        }
+
+        // Dynamic Threat Intelligence Feeds
+        writeln!(out, "        # Dynamic Threat Intelligence Feeds").unwrap();
+        writeln!(out, "        ip saddr @threat_feed_ipv4 drop").unwrap();
+        if config.network.enable_ipv6 {
+            writeln!(out, "        ip6 saddr @threat_feed_ipv6 drop").unwrap();
         }
 
         // GeoIP Deny / Allow Filtering

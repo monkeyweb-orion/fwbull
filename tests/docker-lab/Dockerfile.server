@@ -1,4 +1,6 @@
-FROM debian:12-slim
+FROM ubuntu:latest
+
+ENV DEBIAN_FRONTEND=noninteractive
 
 # Install system utilities, nftables, ssh, rsyslog, nginx, iproute2
 RUN apt-get update && apt-get install -y --no-install-recommends \

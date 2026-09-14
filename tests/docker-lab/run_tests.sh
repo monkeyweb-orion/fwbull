@@ -17,7 +17,21 @@ echo -e "${BLUE}======================================================${NC}"
 
 # 1. Build release binary on host
 echo -e "[*] Step 1: Compiling fwbull in release mode..."
-cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    USER_HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+    if [ -x "$USER_HOME/.cargo/bin/cargo" ]; then
+        sudo -u "$SUDO_USER" env PATH="$USER_HOME/.cargo/bin:$PATH" cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+    elif command -v cargo >/dev/null 2>&1; then
+        cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+    fi
+elif command -v cargo >/dev/null 2>&1; then
+    cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+fi
+
+if [ ! -f "$ROOT_DIR/target/release/fwbull" ]; then
+    echo -e "${RED}[-] Error: target/release/fwbull binary not found! Please compile it first with 'cargo build --release'${NC}"
+    exit 1
+fi
 
 # 2. Start containers
 echo -e "[*] Step 2: Starting Docker test environment..."
@@ -228,7 +242,92 @@ sleep 1
 assert_success "Port 8080 dynamically unlocked for client after valid knock sequence" \
     "docker exec fwbull-client curl -s --connect-timeout 2 http://$SERVER_IP:8080"
 
-echo -e "\n${YELLOW}=== SCENARIO 13: Memory & Resource Benchmark ===${NC}"
+echo -e "\n${YELLOW}=== SCENARIO 14: Prometheus Metrics Exporter Validation ===${NC}"
+echo -e "[*] Querying Prometheus /metrics endpoint on port 9100..."
+assert_success "Prometheus endpoint serves valid HTTP 200" \
+    "docker exec fwbull-client curl -s -f http://$SERVER_IP:9100/metrics > /dev/null"
+
+assert_success "Prometheus metrics contain fwbull_uptime_seconds gauge" \
+    "docker exec fwbull-client curl -s http://$SERVER_IP:9100/metrics | grep -q 'fwbull_uptime_seconds'"
+
+assert_success "Prometheus metrics contain fwbull_resident_memory_bytes gauge" \
+    "docker exec fwbull-client curl -s http://$SERVER_IP:9100/metrics | grep -q 'fwbull_resident_memory_bytes'"
+
+assert_success "Prometheus metrics contain active rules gauge" \
+    "docker exec fwbull-client curl -s http://$SERVER_IP:9100/metrics | grep -q 'fwbull_active_rules'"
+
+echo -e "\n${YELLOW}=== SCENARIO 15: Admin REST API & Bearer Authentication ===${NC}"
+echo -e "[*] Testing unauthorized request to Admin API (must return 401)..."
+assert_success "Admin API rejects unauthorized request with HTTP 401" \
+    "docker exec fwbull-client curl -s -o /dev/null -w '%{http_code}' http://$SERVER_IP:8088/api/v1/status | grep -q '401'"
+
+echo -e "[*] Testing authorized GET /api/v1/status with Bearer token..."
+assert_success "Admin API returns system status JSON with version 0.1.0" \
+    "docker exec fwbull-client curl -s -H 'Authorization: Bearer docker_lab_admin_token_secret_xyz' http://$SERVER_IP:8088/api/v1/status | grep -q '\"version\"'"
+
+echo -e "[*] Testing dynamic ban creation via POST /api/v1/bans..."
+assert_success "Admin API creates temporary ban for 172.28.0.210" \
+    "docker exec fwbull-client curl -s -X POST -H 'Authorization: Bearer docker_lab_admin_token_secret_xyz' -H 'Content-Type: application/json' -d '{\"ip\":\"172.28.0.210\",\"permanent\":false,\"duration_secs\":60,\"reason\":\"API Test Ban\"}' http://$SERVER_IP:8088/api/v1/bans | grep -q '\"status\":\"ok\"'"
+
+assert_success "API-created ban exists in kernel nftables set temp_deny_ipv4" \
+    "docker exec fwbull-server nft list set inet fwbull temp_deny_ipv4 | grep -q '172.28.0.210'"
+
+echo -e "[*] Testing ban deletion via DELETE /api/v1/bans/172.28.0.210..."
+assert_success "Admin API successfully removes ban for 172.28.0.210" \
+    "docker exec fwbull-client curl -s -X DELETE -H 'Authorization: Bearer docker_lab_admin_token_secret_xyz' http://$SERVER_IP:8088/api/v1/bans/172.28.0.210 | grep -q '\"status\":\"ok\"'"
+
+echo -e "\n${YELLOW}=== SCENARIO 16: Dynamic Threat Intelligence Feed Auto-Sync ===${NC}"
+echo -e "[*] Waiting 6s for Threat Intel sync worker to fetch http://127.0.0.1:80/threat_feed.txt..."
+sleep 6
+assert_success "Threat Intel feed parsed and inserted 172.28.0.235 into deny_ipv4" \
+    "docker exec fwbull-server nft list set inet fwbull deny_ipv4 | grep -q '172.28.0.235'"
+
+echo -e "\n${YELLOW}=== SCENARIO 17: CLI Operational Management Commands ===${NC}"
+echo -e "[*] Testing 'fwbull allow' and 'fwbull deny' CLI flags..."
+assert_success "CLI adds 172.28.0.250 to allow_ipv4" \
+    "docker exec fwbull-server /usr/local/sbin/fwbull -a 172.28.0.250 'CLI Test Allow'"
+
+assert_success "CLI allow confirmed in kernel set allow_ipv4" \
+    "docker exec fwbull-server nft list set inet fwbull allow_ipv4 | grep -q '172.28.0.250'"
+
+assert_success "CLI adds 172.28.0.251 to deny_ipv4" \
+    "docker exec fwbull-server /usr/local/sbin/fwbull -d 172.28.0.251 'CLI Test Deny'"
+
+assert_success "CLI deny confirmed in kernel set deny_ipv4" \
+    "docker exec fwbull-server nft list set inet fwbull deny_ipv4 | grep -q '172.28.0.251'"
+
+assert_success "CLI removes 172.28.0.250 with 'fwbull -r'" \
+    "docker exec fwbull-server /usr/local/sbin/fwbull -r 172.28.0.250"
+
+assert_success "CLI status and list commands execute cleanly" \
+    "docker exec fwbull-server /usr/local/sbin/fwbull list > /dev/null"
+
+echo -e "\n${YELLOW}=== SCENARIO 18: CSF / LFD Configuration Migration Tooling ===${NC}"
+echo -e "[*] Creating sample csf.conf and testing 'fwbull import-csf --dry-run'..."
+docker exec fwbull-server bash -c 'cat << "EOF" > /tmp/sample_csf.conf
+TESTING = "0"
+TCP_IN = "22,80,443"
+TCP_OUT = "80,443"
+LF_SSHD = "5"
+LF_TRIGGER = "3"
+DENY_IP_LIMIT = "100"
+EOF'
+
+assert_success "CSF importer parses and migrates csf.conf to fwbull format" \
+    "docker exec fwbull-server /usr/local/sbin/fwbull import-csf /tmp/sample_csf.conf --dry-run | grep -q '\[ports\]'"
+
+echo -e "\n${YELLOW}=== SCENARIO 19: Shell Autocompletions Generation ===${NC}"
+echo -e "[*] Testing shell completion generation for Bash, Zsh, and Fish..."
+assert_success "Generates Bash completion script" \
+    "docker exec fwbull-server /usr/local/sbin/fwbull completions bash | grep -q 'complete -F _fwbull'"
+
+assert_success "Generates Zsh completion script" \
+    "docker exec fwbull-server /usr/local/sbin/fwbull completions zsh | grep -q '#compdef fwbull'"
+
+assert_success "Generates Fish completion script" \
+    "docker exec fwbull-server /usr/local/sbin/fwbull completions fish | grep -q 'complete -c fwbull'"
+
+echo -e "\n${YELLOW}=== SCENARIO 20: Memory & Resource Benchmark ===${NC}"
 echo -e "Resource footprint in Docker (RSS memory):"
 docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}" fwbull-server
 

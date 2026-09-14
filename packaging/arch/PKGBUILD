@@ -1,0 +1,44 @@
+# Maintainer: fwbull team <info@fwbull.org>
+pkgname=fwbull
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="High-performance, resource-efficient host firewall for Linux using nftables"
+arch=('x86_64' 'aarch64')
+url="https://github.com/your-org/fwbull"
+license=('GPL3' 'MIT')
+depends=('nftables' 'systemd')
+makedepends=('cargo' 'rust')
+backup=('etc/fwbull/fwbull.toml')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$pkgname-$pkgver"
+    cargo build --release --locked
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    cargo test --release --locked
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+    install -Dm644 "fwbull.toml" "$pkgdir/etc/fwbull/fwbull.toml"
+    install -Dm644 "systemd/fwbull.service" "$pkgdir/usr/lib/systemd/system/fwbull.service"
+    
+    # Manpages
+    install -Dm644 "man/fwbull.8" "$pkgdir/usr/share/man/man8/fwbull.8"
+    install -Dm644 "man/fwbull.toml.5" "$pkgdir/usr/share/man/man5/fwbull.toml.5"
+    
+    # Completions
+    install -d "$pkgdir/usr/share/bash-completion/completions"
+    "$pkgdir/usr/bin/$pkgname" completions bash > "$pkgdir/usr/share/bash-completion/completions/$pkgname"
+    
+    install -d "$pkgdir/usr/share/zsh/site-functions"
+    "$pkgdir/usr/bin/$pkgname" completions zsh > "$pkgdir/usr/share/zsh/site-functions/_$pkgname"
+    
+    install -d "$pkgdir/usr/share/fish/vendor_completions.d"
+    "$pkgdir/usr/bin/$pkgname" completions fish > "$pkgdir/usr/share/fish/vendor_completions.d/$pkgname.fish"
+}

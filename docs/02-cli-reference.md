@@ -192,3 +192,35 @@ Runs the long-running background service. This manages:
 sudo fwbull daemon
 ```
 *(Typically managed via systemd: `sudo systemctl start fwbull`).*
+
+---
+
+### `fwbull completions <SHELL>`
+Generates autocompletion scripts for the specified shell (`bash`, `zsh`, `fish`, `powershell`, `elvish`).
+
+```bash
+# Bash
+sudo fwbull completions bash > /usr/share/bash-completion/completions/fwbull
+
+# Zsh
+fwbull completions zsh > /usr/share/zsh/site-functions/_fwbull
+
+# Fish
+fwbull completions fish > /usr/share/fish/vendor_completions.d/fwbull.fish
+```
+
+---
+
+### `fwbull import-csf <CSF_CONF_PATH>`
+Parses and migrates an existing ConfigServer Security & Firewall (`csf.conf`) configuration into a modern `fwbull.toml` file. Automatically parses open ports (`TCP_IN`, `TCP_OUT`, `UDP_IN`, `UDP_OUT`), LFD thresholds (`LF_TRIGGER`, `LF_TRIGGER_PERM`), SYN flood protection, and migrates `csf.deny` / `csf.allow` lists with comments preserved.
+
+```bash
+# Preview migration report and generated TOML without saving
+sudo fwbull import-csf /etc/csf/csf.conf --dry-run
+
+# Perform full migration and write to default /etc/fwbull/fwbull.toml
+sudo fwbull import-csf /etc/csf/csf.conf
+
+# Migrate and save to a custom output path
+sudo fwbull import-csf /etc/csf/csf.conf -o ./my-fwbull.toml
+```

@@ -40,7 +40,41 @@ if [[ ! -f /etc/fwbull/fwbull.toml ]]; then
     fi
 fi
 
-# 6. Install Systemd Service
+# 6. Install Shell Completions
+echo "[*] Installing shell autocompletions..."
+if [[ -d /usr/share/bash-completion/completions ]]; then
+    /usr/local/sbin/fwbull completions bash > /usr/share/bash-completion/completions/fwbull 2>/dev/null || true
+    echo "[+] Bash completions installed."
+fi
+
+if [[ -d /usr/share/zsh/site-functions ]]; then
+    /usr/local/sbin/fwbull completions zsh > /usr/share/zsh/site-functions/_fwbull 2>/dev/null || true
+    echo "[+] Zsh completions installed."
+elif [[ -d /usr/local/share/zsh/site-functions ]]; then
+    /usr/local/sbin/fwbull completions zsh > /usr/local/share/zsh/site-functions/_fwbull 2>/dev/null || true
+    echo "[+] Zsh completions installed."
+fi
+
+if [[ -d /usr/share/fish/vendor_completions.d ]]; then
+    /usr/local/sbin/fwbull completions fish > /usr/share/fish/vendor_completions.d/fwbull.fish 2>/dev/null || true
+    echo "[+] Fish completions installed."
+fi
+
+# 7. Install Man Pages
+echo "[*] Installing man pages..."
+mkdir -p /usr/share/man/man8 /usr/share/man/man5
+if [[ -f "$SCRIPT_DIR/man/fwbull.8" ]]; then
+    install -m 0644 "$SCRIPT_DIR/man/fwbull.8" /usr/share/man/man8/fwbull.8
+fi
+if [[ -f "$SCRIPT_DIR/man/fwbull.toml.5" ]]; then
+    install -m 0644 "$SCRIPT_DIR/man/fwbull.toml.5" /usr/share/man/man5/fwbull.toml.5
+fi
+if command -v mandb &>/dev/null; then
+    mandb -q 2>/dev/null || true
+fi
+echo "[+] Man pages installed."
+
+# 8. Install Systemd Service
 if [[ -d /etc/systemd/system ]]; then
     echo "[*] Installing systemd service..."
     cp "$SCRIPT_DIR/systemd/fwbull.service" /etc/systemd/system/fwbull.service

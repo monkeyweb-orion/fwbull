@@ -339,5 +339,139 @@ enabled = true
 ports = [22]
 max_hits = 6
 window_secs = 60
+
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"
 ```
+
+---
+
+## 10. `[metrics]` — Prometheus Metrics Exporter
+
+Exposes an embedded, asynchronous HTTP endpoint serving real-time metrics in OpenMetrics / Prometheus plain-text format.
+
+```toml
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"
+```
+
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `enabled` | `boolean` | `false` | Enables the internal HTTP metrics exporter server. |
+| `bind_addr` | `string` | `"127.0.0.1:9100"` | IP address and port to bind the HTTP listener (use `0.0.0.0:9100` to expose externally). |
+| `path` | `string` | `"/metrics"` | Request path to serve metrics on. |
+
+### Exported Metrics Overview:
+- `fwbull_uptime_seconds`: Seconds since fwbull daemon started.
+- `fwbull_process_resident_memory_bytes`: Daemon memory RSS in bytes.
+- `fwbull_rules_count`: Active nftables rules count.
+- `fwbull_allow_ips_total` / `fwbull_deny_ips_total` / `fwbull_temp_deny_ips_active`: Set sizes.
+- `fwbull_lfd_bans_total` / `fwbull_lfd_escalations_total`: Counter of bans issued.
+- `fwbull_lfd_detections_total{service="..."}`: Attack detections per monitored service/rule.
+- `fwbull_portscan_events_total`: Port scan events counter.
+- `fwbull_threat_feed_ips_count`: Total IP addresses and subnets synchronized from remote threat intelligence feeds.
+- `fwbull_cluster_peers_total` / `fwbull_cluster_packets_rx_total`: Cluster mesh telemetry.
+
+---
+
+## 11. `[threat_intel]` — Threat Intelligence Feeds & AbuseIPDB Integration
+
+Synchronizes IP blocklists from remote threat intelligence feeds (such as Spamhaus DROP, EDROP, FireHOL, Tor bulk exit lists) into dedicated nftables sets (`threat_feed_ipv4`, `threat_feed_ipv6`) and integrates with the AbuseIPDB REST API.
+
+```toml
+[threat_intel]
+enabled = true
+sync_interval_secs = 43200
+download_timeout_secs = 15
+
+[[threat_intel.feeds]]
+name = "spamhaus-drop"
+url = "https://www.spamhaus.org/drop/drop.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "spamhaus-edrop"
+url = "https://www.spamhaus.org/drop/edrop.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "tor-exit-nodes"
+url = "https://check.torproject.org/torbulkexitlist"
+enabled = false
+
+[threat_intel.abuseipdb]
+enabled = true
+api_key = "YOUR_ABUSEIPDB_API_KEY"
+auto_report = true
+confidence_threshold = 75
+```
+
+### Parameters Breakdown:
+- **`[threat_intel]`**:
+  - `enabled`: Activates background feed synchronization and kernel drop rules.
+  - `sync_interval_secs`: Frequency of feed downloads (default: `43200` = 12 hours).
+  - `download_timeout_secs`: HTTP request timeout per feed (default: `15`).
+- **`[[threat_intel.feeds]]`**:
+  - `name`: Human-readable identifier for the feed.
+  - `url`: HTTP/HTTPS endpoint providing line-by-line CIDR/IP list.
+  - `enabled`: Toggles individual feed inclusion.
+- **`[threat_intel.abuseipdb]`**:
+  - `enabled`: Enables AbuseIPDB integration.
+  - `api_key`: API key from your AbuseIPDB account.
+  - `auto_report`: Automatically reports bans and malicious events (e.g. port scans, LFD trigger) to AbuseIPDB.
+  - `confidence_threshold`: Minimum confidence score (0-100) when querying IP reputation.
+
+---
+
+## 12. `[cloudflare]` — Cloudflare Edge WAF & IP Access Rules Sync
+
+Pushes local bans directly to Cloudflare's Edge network via Cloudflare v4 API IP Access Rules, preventing malicious requests from reaching your origin server.
+
+```toml
+[cloudflare]
+enabled = true
+api_token = "CLOUDFLARE_API_TOKEN"
+zone_id = "023e105f4ecef8ad9ca31a8372d0c353"
+mode = "block" # "block", "challenge", "js_challenge"
+sync_temp_bans = true
+sync_perm_bans = true
+timeout_secs = 10
+```
+
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `enabled` | `boolean` | `false` | Enables Cloudflare edge rule synchronization. |
+| `api_token` | `string` | `""` | Cloudflare API Token with Firewall/Access Rules edit permissions. |
+| `zone_id` | `string` | `""` | Target Cloudflare Zone ID (leave empty for account-level rules). |
+| `account_id` | `string` | `""` | Target Cloudflare Account ID (optional). |
+| `mode` | `string` | `"block"` | Edge action to apply: `"block"`, `"challenge"`, or `"js_challenge"`. |
+| `sync_temp_bans`| `boolean` | `true` | Synchronize temporary bans to edge and auto-delete when expired. |
+| `sync_perm_bans`| `boolean` | `true` | Synchronize permanent bans to edge. |
+| `timeout_secs` | `integer` | `10` | HTTP request timeout in seconds. |
+
+---
+
+## 13. `[api]` — Embedded Admin REST API Server
+
+Exposes a lightweight, asynchronous HTTP REST API for host control panels (such as cPanel, DirectAdmin, Cockpit, or custom Web UIs) with Bearer token authentication.
+
+```toml
+[api]
+enabled = true
+bind_addr = "127.0.0.1:8080"
+auth_token = "generate_secure_random_token_here"
+allow_origins = ["*"]
+```
+
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `enabled` | `boolean` | `false` | Enables the internal Admin REST API server. |
+| `bind_addr` | `string` | `"127.0.0.1:8080"` | Socket bind address (use `127.0.0.1` for local-only security). |
+| `auth_token` | `string` | `""` | Secret token required in `Authorization: Bearer <token>` header. |
+| `allow_origins`| `array` | `["*"]` | Allowed CORS origins for browser panels. |
+
 

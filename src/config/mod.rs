@@ -58,6 +58,14 @@ pub struct FwConfig {
     pub cluster: ClusterConfig,
     #[serde(default)]
     pub portknocking: PortKnockingConfig,
+    #[serde(default)]
+    pub metrics: MetricsConfig,
+    #[serde(default)]
+    pub threat_intel: ThreatIntelConfig,
+    #[serde(default)]
+    pub cloudflare: CloudflareConfig,
+    #[serde(default)]
+    pub api: AdminApiConfig,
 }
 
 impl Default for FwConfig {
@@ -81,6 +89,10 @@ impl Default for FwConfig {
             messenger: MessengerConfig::default(),
             cluster: ClusterConfig::default(),
             portknocking: PortKnockingConfig::default(),
+            metrics: MetricsConfig::default(),
+            threat_intel: ThreatIntelConfig::default(),
+            cloudflare: CloudflareConfig::default(),
+            api: AdminApiConfig::default(),
         }
     }
 }
@@ -1089,6 +1101,266 @@ fn default_udp_out() -> Vec<PortRange> {
     ]
 }
 
+/// Prometheus metrics exporter configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MetricsConfig {
+    /// Enable Prometheus /metrics exporter HTTP endpoint
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Bind address and port for HTTP server (default: "127.0.0.1:9100")
+    #[serde(default = "default_metrics_bind_addr")]
+    pub bind_addr: String,
+
+    /// HTTP request path for metrics (default: "/metrics")
+    #[serde(default = "default_metrics_path")]
+    pub path: String,
+}
+
+fn default_metrics_bind_addr() -> String {
+    "127.0.0.1:9100".to_string()
+}
+
+fn default_metrics_path() -> String {
+    "/metrics".to_string()
+}
+
+impl Default for MetricsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind_addr: default_metrics_bind_addr(),
+            path: default_metrics_path(),
+        }
+    }
+}
+
+/// Threat intelligence and dynamic blocklists configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThreatIntelConfig {
+    /// Enable threat intelligence blocklists
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Sync interval in seconds (default: 43200s = 12h)
+    #[serde(default = "default_threat_intel_sync_interval")]
+    pub sync_interval_secs: u64,
+
+    /// HTTP request timeout in seconds for downloading feeds (default: 15s)
+    #[serde(default = "default_threat_intel_timeout")]
+    pub download_timeout_secs: u64,
+
+    /// Remote blocklist feeds
+    #[serde(default = "default_threat_intel_feeds")]
+    pub feeds: Vec<FeedConfig>,
+
+    /// AbuseIPDB API integration
+    #[serde(default)]
+    pub abuseipdb: AbuseIpDbConfig,
+}
+
+impl ThreatIntelConfig {
+    pub fn sync_interval(&self) -> Duration {
+        Duration::from_secs(self.sync_interval_secs)
+    }
+
+    pub fn download_timeout(&self) -> Duration {
+        Duration::from_secs(self.download_timeout_secs)
+    }
+}
+
+fn default_threat_intel_sync_interval() -> u64 {
+    43200
+}
+
+fn default_threat_intel_timeout() -> u64 {
+    15
+}
+
+fn default_threat_intel_feeds() -> Vec<FeedConfig> {
+    vec![
+        FeedConfig {
+            name: "spamhaus-drop".to_string(),
+            url: "https://www.spamhaus.org/drop/drop.txt".to_string(),
+            enabled: true,
+        },
+        FeedConfig {
+            name: "spamhaus-edrop".to_string(),
+            url: "https://www.spamhaus.org/drop/edrop.txt".to_string(),
+            enabled: true,
+        },
+        FeedConfig {
+            name: "tor-exit-nodes".to_string(),
+            url: "https://check.torproject.org/torbulkexitlist".to_string(),
+            enabled: false,
+        },
+    ]
+}
+
+impl Default for ThreatIntelConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            sync_interval_secs: default_threat_intel_sync_interval(),
+            download_timeout_secs: default_threat_intel_timeout(),
+            feeds: default_threat_intel_feeds(),
+            abuseipdb: AbuseIpDbConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FeedConfig {
+    pub name: String,
+    pub url: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AbuseIpDbConfig {
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    #[serde(default)]
+    pub api_key: String,
+
+    #[serde(default = "default_false")]
+    pub auto_report: bool,
+
+    #[serde(default = "default_confidence_threshold")]
+    pub confidence_threshold: u8,
+}
+
+fn default_confidence_threshold() -> u8 {
+    75
+}
+
+impl Default for AbuseIpDbConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key: String::new(),
+            auto_report: false,
+            confidence_threshold: default_confidence_threshold(),
+        }
+    }
+}
+
+/// Cloudflare Edge WAF & IP Access Rules configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CloudflareConfig {
+    /// Enable Cloudflare edge synchronization
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Cloudflare API Token (recommended with Zone/Account Firewall permissions)
+    #[serde(default)]
+    pub api_token: String,
+
+    /// Legacy API Key (used alongside email if api_token is not provided)
+    #[serde(default)]
+    pub api_key: String,
+
+    /// Account email (for legacy API key authentication)
+    #[serde(default)]
+    pub email: String,
+
+    /// Target Cloudflare Zone ID (for zone-level rules)
+    #[serde(default)]
+    pub zone_id: String,
+
+    /// Target Cloudflare Account ID (for account-level rules)
+    #[serde(default)]
+    pub account_id: String,
+
+    /// Cloudflare firewall action mode ("block", "challenge", "js_challenge", "managed_challenge")
+    #[serde(default = "default_cloudflare_mode")]
+    pub mode: String,
+
+    /// Synchronize temporary bans to Cloudflare edge
+    #[serde(default = "default_true")]
+    pub sync_temp_bans: bool,
+
+    /// Synchronize permanent bans to Cloudflare edge
+    #[serde(default = "default_true")]
+    pub sync_perm_bans: bool,
+
+    /// API request timeout in seconds
+    #[serde(default = "default_cloudflare_timeout")]
+    pub timeout_secs: u64,
+}
+
+fn default_cloudflare_mode() -> String {
+    "block".to_string()
+}
+
+fn default_cloudflare_timeout() -> u64 {
+    10
+}
+
+impl Default for CloudflareConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_token: String::new(),
+            api_key: String::new(),
+            email: String::new(),
+            zone_id: String::new(),
+            account_id: String::new(),
+            mode: default_cloudflare_mode(),
+            sync_temp_bans: true,
+            sync_perm_bans: true,
+            timeout_secs: default_cloudflare_timeout(),
+        }
+    }
+}
+
+impl CloudflareConfig {
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_secs)
+    }
+}
+
+/// Admin REST API server configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AdminApiConfig {
+    /// Enable embedded admin REST API server
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Bind address and port for HTTP server (e.g. "127.0.0.1:8080")
+    #[serde(default = "default_admin_api_bind_addr")]
+    pub bind_addr: String,
+
+    /// Optional Bearer auth token for API authentication
+    #[serde(default)]
+    pub auth_token: String,
+
+    /// CORS allowed origins
+    #[serde(default = "default_admin_api_allow_origins")]
+    pub allow_origins: Vec<String>,
+}
+
+fn default_admin_api_bind_addr() -> String {
+    "127.0.0.1:8080".to_string()
+}
+
+fn default_admin_api_allow_origins() -> Vec<String> {
+    vec!["*".to_string()]
+}
+
+impl Default for AdminApiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind_addr: default_admin_api_bind_addr(),
+            auth_token: String::new(),
+            allow_origins: default_admin_api_allow_origins(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1285,6 +1557,96 @@ mod tests {
         assert_eq!(cfg.portknocking.services[0].protocol, "tcp");
         assert_eq!(cfg.portknocking.services[0].window_secs, 10);
         assert_eq!(cfg.portknocking.services[0].open_secs, 1800);
+    }
+
+    #[test]
+    fn test_metrics_config() {
+        let toml_str = r#"
+        [metrics]
+        enabled = true
+        bind_addr = "0.0.0.0:9100"
+        path = "/metrics"
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.metrics.enabled);
+        assert_eq!(cfg.metrics.bind_addr, "0.0.0.0:9100");
+        assert_eq!(cfg.metrics.path, "/metrics");
+    }
+
+    #[test]
+    fn test_threat_intel_config() {
+        let toml_str = r#"
+        [threat_intel]
+        enabled = true
+        sync_interval_secs = 3600
+        download_timeout_secs = 20
+
+        [[threat_intel.feeds]]
+        name = "custom-blocklist"
+        url = "https://example.com/badips.txt"
+        enabled = true
+
+        [threat_intel.abuseipdb]
+        enabled = true
+        api_key = "test_api_key_123"
+        auto_report = true
+        confidence_threshold = 80
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.threat_intel.enabled);
+        assert_eq!(cfg.threat_intel.sync_interval_secs, 3600);
+        assert_eq!(cfg.threat_intel.download_timeout_secs, 20);
+        assert_eq!(cfg.threat_intel.feeds.len(), 1);
+        assert_eq!(cfg.threat_intel.feeds[0].name, "custom-blocklist");
+        assert_eq!(cfg.threat_intel.feeds[0].url, "https://example.com/badips.txt");
+        assert!(cfg.threat_intel.feeds[0].enabled);
+
+        assert!(cfg.threat_intel.abuseipdb.enabled);
+        assert_eq!(cfg.threat_intel.abuseipdb.api_key, "test_api_key_123");
+        assert!(cfg.threat_intel.abuseipdb.auto_report);
+        assert_eq!(cfg.threat_intel.abuseipdb.confidence_threshold, 80);
+    }
+
+    #[test]
+    fn test_cloudflare_config() {
+        let toml_str = r#"
+        [cloudflare]
+        enabled = true
+        api_token = "cf_test_token_abcdef"
+        zone_id = "023e105f4ecef8ad9ca31a8372d0c353"
+        mode = "challenge"
+        sync_temp_bans = true
+        sync_perm_bans = false
+        timeout_secs = 15
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.cloudflare.enabled);
+        assert_eq!(cfg.cloudflare.api_token, "cf_test_token_abcdef");
+        assert_eq!(cfg.cloudflare.zone_id, "023e105f4ecef8ad9ca31a8372d0c353");
+        assert_eq!(cfg.cloudflare.mode, "challenge");
+        assert!(cfg.cloudflare.sync_temp_bans);
+        assert!(!cfg.cloudflare.sync_perm_bans);
+        assert_eq!(cfg.cloudflare.timeout_secs, 15);
+    }
+
+    #[test]
+    fn test_admin_api_config() {
+        let toml_str = r#"
+        [api]
+        enabled = true
+        bind_addr = "0.0.0.0:8080"
+        auth_token = "secure_admin_jwt_or_bearer_token"
+        allow_origins = ["https://panel.example.com"]
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.api.enabled);
+        assert_eq!(cfg.api.bind_addr, "0.0.0.0:8080");
+        assert_eq!(cfg.api.auth_token, "secure_admin_jwt_or_bearer_token");
+        assert_eq!(cfg.api.allow_origins, vec!["https://panel.example.com"]);
     }
 }
 

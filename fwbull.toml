@@ -102,3 +102,55 @@ enabled = false
 ports = [22]
 max_hits = 5
 window_secs = 300
+
+[metrics]
+# Prometheus /metrics exporter HTTP endpoint
+enabled = false
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"
+
+[threat_intel]
+# Threat Intelligence Feeds and Dynamic Blocklists
+enabled = false
+sync_interval_secs = 43200
+download_timeout_secs = 15
+
+[[threat_intel.feeds]]
+name = "spamhaus-drop"
+url = "https://www.spamhaus.org/drop/drop.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "spamhaus-edrop"
+url = "https://www.spamhaus.org/drop/edrop.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "tor-exit-nodes"
+url = "https://check.torproject.org/torbulkexitlist"
+enabled = false
+
+[threat_intel.abuseipdb]
+# AbuseIPDB API integration for check and automated reporting
+enabled = false
+api_key = ""
+auto_report = false
+confidence_threshold = 75
+
+[cloudflare]
+# Cloudflare Edge WAF & IP Access Rules sync
+enabled = false
+api_token = ""
+zone_id = ""
+account_id = ""
+mode = "block"
+sync_temp_bans = true
+sync_perm_bans = true
+timeout_secs = 10
+
+[api]
+# Embedded Admin REST API server for control panels (cPanel/DirectAdmin/Cockpit)
+enabled = false
+bind_addr = "127.0.0.1:8080"
+auth_token = ""
+allow_origins = ["*"]

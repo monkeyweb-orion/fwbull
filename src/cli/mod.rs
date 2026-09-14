@@ -1,4 +1,8 @@
+pub mod completions;
+pub mod csf_importer;
+
 use clap::{Parser, Subcommand};
+use clap_complete::Shell;
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
@@ -60,4 +64,28 @@ pub enum Commands {
     DryRun,
     /// Run as a daemon (monitoring testing mode rollback and timers)
     Daemon,
+    /// Generate shell autocompletion scripts (bash, zsh, fish, powershell, elvish)
+    Completions {
+        /// Target shell to generate completions for
+        #[arg(value_enum)]
+        shell: Shell,
+    },
+    /// Import and migrate rules from ConfigServer Security & Firewall (csf.conf)
+    ImportCsf {
+        /// Path to csf.conf file
+        #[arg(value_name = "CSF_CONF_PATH")]
+        path: PathBuf,
+
+        /// Preview migration and configuration without writing files
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Output path for the generated fwbull.toml configuration (default: /etc/fwbull/fwbull.toml)
+        #[arg(short, long, value_name = "OUTPUT_FILE")]
+        output: Option<PathBuf>,
+
+        /// Automatically import csf.deny, csf.allow and csf.ignore if present in the same directory
+        #[arg(long, default_value_t = true)]
+        include_lists: bool,
+    },
 }

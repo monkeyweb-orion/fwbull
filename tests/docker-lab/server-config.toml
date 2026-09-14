@@ -6,8 +6,8 @@ log_dropped_packets = true
 log_prefix = "fwbull-drop: "
 
 [ports]
-# Allow port 22 (SSH) and 80 (HTTP). Port 8080 is intentionally NOT listed (blocked).
-tcp_in = [22, 80]
+# Allow port 22 (SSH), 80 (HTTP), 8088 (Admin API), 8888 (Messenger), 9100 (Prometheus). Port 8080 is intentionally NOT listed (blocked).
+tcp_in = [22, 80, 8088, 8888, 9100]
 tcp_out = [22, 53, 80, 443]
 udp_in = [53]
 udp_out = [53, 123]
@@ -110,4 +110,22 @@ sequence = [7001, 7002, 7003]
 protocol = "tcp"
 window_secs = 10
 open_secs = 30
+
+[metrics]
+enabled = true
+bind_addr = "0.0.0.0:9100"
+path = "/metrics"
+
+[api]
+enabled = true
+bind_addr = "0.0.0.0:8088"
+auth_token = "docker_lab_admin_token_secret_xyz"
+
+[threat_intel]
+enabled = true
+sync_interval_secs = 5
+feeds = [
+    { name = "local-mock-drop", url = "http://127.0.0.1:80/threat_feed.txt", enabled = true }
+]
+
 

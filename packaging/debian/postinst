@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    mkdir -p /etc/fwbull
+    if [ ! -f /etc/fwbull/fwbull.toml ]; then
+        if [ -f /usr/share/fwbull/fwbull.toml ]; then
+            cp /usr/share/fwbull/fwbull.toml /etc/fwbull/fwbull.toml
+        fi
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+    fi
+fi
+exit 0

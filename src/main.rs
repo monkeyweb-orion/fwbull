@@ -159,6 +159,85 @@ async fn main() -> anyhow::Result<()> {
             // Initialize Central Event Bus
             let event_bus = fwbull::events::bus::EventBus::default();
 
+            // Initialize Prometheus Metrics Registry
+            let metrics_registry = std::sync::Arc::new(fwbull::metrics::MetricsRegistry::new());
+            metrics_registry.allow_ips_count.store(config.lists.allow_ips.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            metrics_registry.deny_ips_count.store(config.lists.deny_ips.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            if config.cluster.enabled {
+                metrics_registry.cluster_peers_count.store(config.cluster.peers.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+
+            // Subscribe metrics registry to event bus
+            {
+                let reg = metrics_registry.clone();
+                let mut rx = event_bus.subscribe();
+                tokio::spawn(async move {
+                    while let Ok(event) = rx.recv().await {
+                        reg.record_security_event(&event).await;
+                    }
+                });
+            }
+
+            // Periodically sync live nftables set sizes into metrics
+            {
+                let reg = metrics_registry.clone();
+                let b = backend.clone();
+                let t_name = table_name.clone();
+                tokio::spawn(async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
+                    loop {
+                        interval.tick().await;
+                        if let Ok(temp) = b.list_set("inet", &t_name, "temp_deny_ipv4").await {
+                            reg.temp_deny_ips_count.store(temp.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        if let Ok(allow) = b.list_set("inet", &t_name, "allow_ipv4").await {
+                            reg.allow_ips_count.store(allow.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        if let Ok(deny) = b.list_set("inet", &t_name, "deny_ipv4").await {
+                            reg.deny_ips_count.store(deny.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+
+            // Initialize Prometheus Metrics HTTP Server if enabled
+            if config.metrics.enabled {
+                info!(
+                    "Initializing Prometheus metrics exporter on http://{}{}",
+                    config.metrics.bind_addr, config.metrics.path
+                );
+                let metrics_server = fwbull::metrics::MetricsServer::new(
+                    config.metrics.bind_addr.clone(),
+                    config.metrics.path.clone(),
+                    metrics_registry.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    if let Err(e) = metrics_server.run(shutdown_rx).await {
+                        error!("Metrics server error: {}", e);
+                    }
+                });
+            }
+
+            // Initialize Admin REST API Server if enabled
+            if config.api.enabled {
+                info!(
+                    "Initializing Admin REST API server on http://{}",
+                    config.api.bind_addr
+                );
+                let admin_server = fwbull::api::AdminServer::new(
+                    config.api.clone(),
+                    event_bus.clone(),
+                    metrics_registry.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    if let Err(e) = admin_server.run(shutdown_rx).await {
+                        error!("Admin REST API server error: {}", e);
+                    }
+                });
+            }
+
             // Initialize Notifications (Webhooks & Script Hooks)
             if config.notifications.enabled {
                 info!("Initializing notifications dispatcher...");
@@ -224,6 +303,50 @@ async fn main() -> anyhow::Result<()> {
                 );
                 tokio::spawn(async move {
                     dyndns_worker.run().await;
+                });
+            }
+
+            // Initialize Threat Intelligence Feed Synchronizer
+            if config.threat_intel.enabled && !config.threat_intel.feeds.is_empty() {
+                info!("Initializing Threat Intelligence feed synchronization worker...");
+                let sync_worker = fwbull::threat_intel::FeedSyncWorker::new(
+                    config.threat_intel.clone(),
+                    backend.clone(),
+                    table_name.clone(),
+                    Some(metrics_registry.clone()),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    sync_worker.run(shutdown_rx).await;
+                });
+            }
+
+            // Initialize AbuseIPDB Auto-Reporter
+            if config.threat_intel.abuseipdb.enabled && config.threat_intel.abuseipdb.auto_report {
+                info!("Initializing AbuseIPDB automatic threat reporter...");
+                let abuse_client = std::sync::Arc::new(fwbull::threat_intel::AbuseIpDbClient::new(
+                    config.threat_intel.abuseipdb.api_key.clone(),
+                ));
+                let reporter = fwbull::threat_intel::AbuseIpDbReporter::new(
+                    abuse_client,
+                    event_bus.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    reporter.run(shutdown_rx).await;
+                });
+            }
+
+            // Initialize Cloudflare Edge Synchronizer
+            if config.cloudflare.enabled {
+                info!("Initializing Cloudflare Edge WAF synchronizer worker...");
+                let cf_reporter = fwbull::edge::CloudflareReporter::new(
+                    config.cloudflare.clone(),
+                    event_bus.clone(),
+                );
+                let (_shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+                tokio::spawn(async move {
+                    cf_reporter.run(shutdown_rx).await;
                 });
             }
 
@@ -701,6 +824,37 @@ async fn main() -> anyhow::Result<()> {
 
             tokio::signal::ctrl_c().await?;
             info!("Received shutdown signal. Stopping fwbull daemon.");
+        }
+        Some(Commands::Completions { shell }) => {
+            fwbull::cli::completions::print_completion(shell);
+        }
+        Some(Commands::ImportCsf {
+            path,
+            dry_run,
+            output,
+            include_lists,
+        }) => {
+            info!("Importing CSF configuration from {:?}...", path);
+            match fwbull::cli::csf_importer::CsfParser::import_from_file(&path, include_lists) {
+                Ok(result) => {
+                    println!("{}", result.generate_summary());
+                    if dry_run {
+                        println!("\n--- Generated fwbull.toml Preview (dry-run) ---\n");
+                        let toml_str = toml::to_string_pretty(&result.config)?;
+                        println!("{}", toml_str);
+                        println!("\n[DRY RUN] No files were written to disk.");
+                    } else {
+                        let target_path = output.unwrap_or_else(|| PathBuf::from("/etc/fwbull/fwbull.toml"));
+                        info!("Writing imported configuration to {:?}...", target_path);
+                        result.save(&target_path)?;
+                        info!("✅ Successfully saved migrated configuration to {:?}", target_path);
+                    }
+                }
+                Err(e) => {
+                    error!("Failed to import CSF configuration from {:?}: {}", path, e);
+                    std::process::exit(1);
+                }
+            }
         }
         None => {
             display_status(&backend, &config).await?;
