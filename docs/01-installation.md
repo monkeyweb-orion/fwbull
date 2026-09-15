@@ -151,7 +151,36 @@ sudo nft list table inet fwbull
 
 ## 🗑️ Uninstallation
 
-To completely remove `fwbull` from your host:
+### Automated Uninstallation (Recommended)
+
+`fwbull` includes an automated uninstallation script (`scripts/uninstall.sh`) that safely stops the service, flushes active firewall rules, deletes systemd units, completions, man pages, and binaries.
+
+```bash
+# Standard uninstallation (preserves configuration in /etc/fwbull and data in /var/lib/fwbull)
+sudo bash scripts/uninstall.sh
+
+# Complete uninstallation including configuration and data purge
+sudo bash scripts/uninstall.sh --purge
+
+# Non-interactive uninstallation for automation/CI
+sudo bash scripts/uninstall.sh -y
+```
+
+#### What `uninstall.sh` Does:
+1. **Verifies Root Privileges**: Ensures execution as root.
+2. **Stops & Disables Systemd Service**: Runs `systemctl disable --now fwbull` if installed.
+3. **Flushes Firewall Rules**: Deletes `table inet fwbull` to prevent orphaned filter rules.
+4. **Removes Service Unit**: Deletes `/etc/systemd/system/fwbull.service` and executes `systemctl daemon-reload`.
+5. **Removes Binary**: Deletes `/usr/local/sbin/fwbull`.
+6. **Removes Shell Completions**: Cleans up Bash, Zsh, and Fish completions.
+7. **Removes Man Pages**: Deletes man pages from `/usr/share/man/` and refreshes `mandb`.
+8. **Handles Configuration & Data**: Preserves `/etc/fwbull` and `/var/lib/fwbull` by default (prompting interactively), or removes them completely when `--purge` is passed.
+
+---
+
+### Manual Uninstallation
+
+If removing manually without the script:
 
 ```bash
 # 1. Stop and disable systemd service
@@ -164,9 +193,14 @@ sudo fwbull stop
 sudo rm -f /etc/systemd/system/fwbull.service
 sudo systemctl daemon-reload
 
-# 4. Remove binary
+# 4. Remove binary, completions, and man pages
 sudo rm -f /usr/local/sbin/fwbull
+sudo rm -f /usr/share/bash-completion/completions/fwbull
+sudo rm -f /usr/share/zsh/site-functions/_fwbull /usr/local/share/zsh/site-functions/_fwbull
+sudo rm -f /usr/share/fish/vendor_completions.d/fwbull.fish
+sudo rm -f /usr/share/man/man8/fwbull.8 /usr/share/man/man5/fwbull.toml.5
+sudo mandb -q 2>/dev/null || true
 
-# 5. (Optional) Remove configuration and list files
-sudo rm -rf /etc/fwbull
+# 5. (Optional) Remove configuration and data
+sudo rm -rf /etc/fwbull /var/lib/fwbull
 ```

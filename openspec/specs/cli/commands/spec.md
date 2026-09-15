@@ -39,3 +39,15 @@ O sistema DEVE fornecer o subcomando `fwbull import-csf <caminho_csf_conf>` com 
 #### Scenario: Importação em modo dry-run
 - **WHEN** o usuário executa `fwbull import-csf /etc/csf/csf.conf --dry-run`
 - **THEN** o sistema analisa a configuração do CSF, exibe um relatório com portas mapeadas, parâmetros de LFD convertidos, avisos de opções não suportadas e o preview do `fwbull.toml` gerado sem sobrescrever arquivos.
+
+### Requirement: Binário dedicado de monitoramento visual interativo no terminal (fwbulltop)
+The system SHALL provide the dedicated `fwbulltop` binary offering an interactive real-time terminal dashboard displaying packet throughput sparklines, recent ban records with GeoIP country codes, top targeted ports, and live daemon resource metrics (CPU%, RAM RSS, uptime), keeping the core `fwbull` binary minimal and ultralight.
+
+#### Scenario: Execução do painel TUI interativo
+- **WHEN** o administrador executa `fwbulltop` (com flag opcional `-c /path/to/fwbull.toml`)
+- **THEN** o terminal entra em modo de tela cheia (alternate screen) e renderiza em tempo real as métricas de tráfego, bans ativos e uso de recursos com taxa de atualização configurável.
+
+#### Scenario: Interação e encerramento do painel TUI
+- **WHEN** o usuário pressiona a tecla `q` ou `Esc` no painel TUI
+- **THEN** a interface encerra graciosamente e restaura o estado anterior do terminal sem corrupção de cursor.
+

@@ -224,3 +224,23 @@ sudo fwbull import-csf /etc/csf/csf.conf
 # Migrate and save to a custom output path
 sudo fwbull import-csf /etc/csf/csf.conf -o ./my-fwbull.toml
 ```
+
+---
+
+## 🖥️ Dedicated Terminal Monitor: `fwbulltop`
+
+`fwbulltop` is a dedicated, real-time interactive Terminal User Interface (TUI) monitor built with `ratatui`. Kept as a separate binary to ensure `fwbull` remains ultralight, `fwbulltop` displays real-time packet throughput sparklines, active temporary/permanent bans with GeoIP, targeted port histograms, and daemon process health metrics (CPU%, RSS memory, uptime).
+
+```bash
+sudo fwbulltop
+# Optionally specify custom config file:
+sudo fwbulltop -c /path/to/fwbull.toml
+```
+
+### Keyboard Shortcuts:
+- `q` or `Esc`: Gracefully exit the TUI dashboard and restore terminal.
+- `r`: Force immediate refresh of metrics and nftables sets.
+- `Ctrl+C`: Exit.
+
+---
+

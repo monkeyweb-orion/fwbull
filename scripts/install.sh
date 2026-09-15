@@ -22,13 +22,20 @@ if [[ -f "$SCRIPT_DIR/Cargo.toml" ]]; then
     echo "[*] Compiling optimized release binary..."
     cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
     BIN_SRC="$SCRIPT_DIR/target/release/fwbull"
+    TOP_BIN_SRC="$SCRIPT_DIR/target/release/fwbulltop"
 else
     BIN_SRC="./fwbull"
+    TOP_BIN_SRC="./fwbulltop"
 fi
 
-# 4. Install Binary
+# 4. Install Binaries
 echo "[*] Installing binary to /usr/local/sbin/fwbull..."
 install -m 0755 "$BIN_SRC" /usr/local/sbin/fwbull
+
+if [[ -f "$TOP_BIN_SRC" ]]; then
+    echo "[*] Installing monitor to /usr/local/sbin/fwbulltop..."
+    install -m 0755 "$TOP_BIN_SRC" /usr/local/sbin/fwbulltop
+fi
 
 # 5. Setup Configuration Directory
 echo "[*] Setting up /etc/fwbull/..."

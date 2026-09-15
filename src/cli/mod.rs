@@ -1,5 +1,7 @@
 pub mod completions;
 pub mod csf_importer;
+#[cfg(feature = "tui")]
+pub mod tui;
 
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;

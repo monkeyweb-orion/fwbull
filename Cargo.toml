@@ -25,6 +25,21 @@ libc = "0.2"
 hmac = "0.12"
 sha2 = "0.10"
 hex = "0.4"
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"], optional = true }
+crossterm = { version = "0.28", features = ["event-stream"], optional = true }
+
+[features]
+default = ["tui"]
+tui = ["dep:ratatui", "dep:crossterm"]
+
+[[bin]]
+name = "fwbull"
+path = "src/main.rs"
+
+[[bin]]
+name = "fwbulltop"
+path = "src/bin/fwbulltop.rs"
+required-features = ["tui"]
 
 [profile.release]
 opt-level = 3
@@ -42,6 +57,7 @@ section = "admin"
 priority = "optional"
 assets = [
     ["target/release/fwbull", "usr/sbin/fwbull", "755"],
+    ["target/release/fwbulltop", "usr/sbin/fwbulltop", "755"],
     ["fwbull.toml", "etc/fwbull/fwbull.toml", "644"],
     ["systemd/fwbull.service", "lib/systemd/system/fwbull.service", "644"],
     ["man/fwbull.8", "usr/share/man/man8/fwbull.8", "644"],
@@ -52,6 +68,7 @@ maintainer-scripts = "packaging/debian"
 [package.metadata.generate-rpm]
 assets = [
     { source = "target/release/fwbull", dest = "/usr/sbin/fwbull", mode = "755" },
+    { source = "target/release/fwbulltop", dest = "/usr/sbin/fwbulltop", mode = "755" },
     { source = "fwbull.toml", dest = "/etc/fwbull/fwbull.toml", mode = "644", config = true },
     { source = "systemd/fwbull.service", dest = "/usr/lib/systemd/system/fwbull.service", mode = "644" },
     { source = "man/fwbull.8", dest = "/usr/share/man/man8/fwbull.8", mode = "644" },

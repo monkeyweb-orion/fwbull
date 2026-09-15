@@ -38,6 +38,16 @@ cargo build --release
 sudo bash scripts/install.sh
 ```
 
+### Uninstallation
+
+```bash
+# Standard uninstallation (preserves /etc/fwbull configuration)
+sudo bash scripts/uninstall.sh
+
+# Complete uninstallation including configs and data
+sudo bash scripts/uninstall.sh --purge
+```
+
 ---
 
 ## 📚 Documentation
@@ -87,11 +97,24 @@ sudo fwbull -a 192.0.2.50 "Admin office"
 # Remove IP from all sets
 sudo fwbull -r 198.51.100.25
 
+# Launch interactive terminal TUI dashboard (dedicated binary)
+sudo fwbulltop
+
 # Run in background daemon mode (LFD watcher + Portscan detector)
 sudo fwbull daemon
 ```
 
 ---
+
+## 📊 Observability & Metrics
+
+`fwbull` provides first-class monitoring out of the box:
+
+- **🖥️ Dedicated Terminal Monitor (`sudo fwbulltop`)**: Live interactive terminal dashboard displaying packet throughput sparklines, active temporary/permanent bans with GeoIP, top attacked ports, and daemon resource footprint (CPU%, RSS, Uptime) — isolated in a separate lightweight binary.
+- **📈 Grafana Dashboard**: Pre-configured JSON dashboard located at [`dashboards/grafana-fwbull.json`](dashboards/grafana-fwbull.json) ready to import into Grafana, visualizing Prometheus metrics exported by the daemon (`/metrics`).
+
+---
+
 
 ## 🧪 Docker Test Lab
 
@@ -100,14 +123,23 @@ sudo fwbull daemon
 ### Running Automated Test Lab
 
 ```bash
+# 1. Functional Compliance Test Suite
 bash tests/docker-lab/run_tests.sh
+
+# 2. High-Throughput Stress Test Suite
+bash tests/docker-lab/stress_test.sh
+
+# 3. Extreme Adversarial Chaos Suite (1M IPs, ReDoS, Stealth Scans, kill -9)
+bash tests/docker-lab/chaos_test.sh
 ```
 
 ### Validated Scenarios:
-1. **Port Filtering**: Verifies access to allowed ports (e.g. HTTP 80) and blocking of closed ports (e.g. HTTP 8080).
+1. **Port Filtering & Stealth Scans**: Verifies access control, NULL/FIN/XMAS stealth packet drops, and port scanning mitigation.
 2. **Port Audit Inspection**: Runs `fwbull audit` inside the container checking live listening sockets vs firewall rules.
-3. **LFD Brute Force Auto-Ban**: Simulates brute force attacks against OpenSSH and validates automatic dynamic IP banning in `nftables`.
-4. **Memory & CPU Benchmark**: Measures runtime resource footprint under load.
+3. **LFD Brute Force & ReDoS Defense**: Validates dynamic IP banning, resistance to catastrophic regex backtracking, and 100KB toxic log handling.
+4. **Kernel Set Saturation (1M IPs)**: Confirms sub-millisecond lookup times and Netlink buffer stability with 1,000,000 active entries in `nftables`.
+5. **Crash Recovery & Lockout Failsafe**: Validates that kernel filtering survives daemon `kill -9` crashes and safety rollback timers fire under 100% CPU load.
+6. **Memory & CPU Benchmark**: Measures runtime resource footprint under continuous adversarial load.
 
 ---
 
