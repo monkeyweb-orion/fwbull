@@ -474,4 +474,36 @@ allow_origins = ["*"]
 | `auth_token` | `string` | `""` | Secret token required in `Authorization: Bearer <token>` header. |
 | `allow_origins`| `array` | `["*"]` | Allowed CORS origins for browser panels. |
 
+---
+
+## 📦 Production Configuration Profiles Catalog
+
+Pre-tuned, fully commented configuration files for real-world server roles are available in the [`examples/profiles/`](../examples/profiles/) directory:
+
+| Profile Template | Server Role / Workload | Key Tuning Highlights |
+| :--- | :--- | :--- |
+| [**`01-web-hosting-lamp-lemp.toml`**](../examples/profiles/01-web-hosting-lamp-lemp.toml) | **Web Hosting & LAMP/LEMP** | Web & Mail ports, aggressive LFD, Threat Intel feed sync, Messenger page. |
+| [**`02-database-cluster-hardened.toml`**](../examples/profiles/02-database-cluster-hardened.toml) | **Hardened Database Server** | Zero public ingress; PostgreSQL/MySQL/Redis restricted strictly to VPC CIDRs. |
+| [**`03-kubernetes-docker-container.toml`**](../examples/profiles/03-kubernetes-docker-container.toml) | **Kubernetes Node & Docker** | Pod & Service CNI CIDRs allowed, NodePorts permitted, cluster mesh sync. |
+| [**`04-voip-telephony-asterisk.toml`**](../examples/profiles/04-voip-telephony-asterisk.toml) | **VoIP & PBX (Asterisk)** | SIP 5060, RTP ranges 10000-20000, strict GeoIP anti-fraud blocking. |
+| [**`05-vpn-gateway-wireguard.toml`**](../examples/profiles/05-vpn-gateway-wireguard.toml) | **VPN Concentrator & Gateway** | WireGuard (51820 UDP), OpenVPN (1194 UDP), high throughput, DynDNS. |
+| [**`06-bastion-jump-host-hardened.toml`**](../examples/profiles/06-bastion-jump-host-hardened.toml) | **Ultra-Hardened Bastion** | Stealth SSH with Port Knocking (7001->7002->7003), 2-strike perm ban, DirWatch. |
+| [**`07-game-server-ddos-shield.toml`**](../examples/profiles/07-game-server-ddos-shield.toml) | **Game Server DDoS Shield** | High UDP flood tolerance, per-port connection rate limits, SYN flood tuning. |
+| [**`08-dns-authoritative-server.toml`**](../examples/profiles/08-dns-authoritative-server.toml) | **Authoritative DNS (BIND9)** | Port 53 UDP/TCP rate limits, zone transfer whitelisting, anti-amplification. |
+| [**`09-dedicated-mail-server.toml`**](../examples/profiles/09-dedicated-mail-server.toml) | **Dedicated Mail Server (Postfix/Dovecot)** | Ports 25/465/587/993/995, SASL brute force LFD rules, SMTP connection rate limits. |
+| [**`10-nodejs-microservices-vps.toml`**](../examples/profiles/10-nodejs-microservices-vps.toml) | **Modern VPS (Node.js/Next.js/PM2)** | Public 80/443 reverse proxy, internal backend port isolation (3000/8080), exploit probe filters. |
+
+### Using a Profile in Production
+
+```bash
+# Copy your chosen profile to /etc/fwbull/fwbull.toml
+sudo cp examples/profiles/01-web-hosting-lamp-lemp.toml /etc/fwbull/fwbull.toml
+
+# Test the ruleset before applying
+sudo fwbull dry-run
+
+# Start the firewall
+sudo fwbull start
+```
+
 

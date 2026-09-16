@@ -1,0 +1,88 @@
+# ==============================================================================
+# 📞 fwbull Production Profile: VoIP, SIP & PBX Telephony Server
+# ==============================================================================
+# Recommended for: Asterisk, FreePBX, FreeSWITCH, Kamailio, OpenSIPS, 3CX,
+#                  and VoIP SIP Trunks / SBCs (Session Border Controllers).
+#
+# Key Features:
+# - SIP Signaling (5060 TCP/UDP, 5061 TLS) & Wide RTP Audio Ranges (10000:20000 UDP).
+# - Strict GeoIP Country Filtering (`cc_allow` / `cc_deny`) to eradicate international
+#   toll fraud and automated SIP brute-force scan bots.
+# - LFD integration for SIP registration failures and invalid account probes.
+# - High UDP packet rate tuning to guarantee jitter-free real-time audio.
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-voip-drop: "
+
+[ports]
+# SIP Signaling: 5060 (TCP/UDP), 5061 (TLS SIP), 80/443 (Web Admin), 22 (SSH)
+tcp_in = [22, 80, 443, 5060, 5061, 9100]
+tcp_out = [22, 53, 80, 443, 5060, 5061]
+# UDP: 5060 (SIP), 10000-20000 (RTP Audio Channels)
+udp_in = ["5060", "10000-20000"]
+udp_out = ["53", "123", "5060", "10000-20000"]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = false
+drop_invalid_packets = true
+tcp_syncookies = true
+syn_backlog = 4096
+
+[lists]
+allow_ips = [
+    # "198.51.100.10/32", # Upstream SIP Trunk Provider SBC 1
+    # "198.51.100.11/32", # Upstream SIP Trunk Provider SBC 2
+]
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+]
+
+[lfd]
+enabled = true
+log_path = "/var/log/asterisk/full" # Or /var/log/auth.log
+max_failures = 3
+failure_window_secs = 120
+temp_ban_secs = 86400              # 24h ban for SIP brute-force attacks
+perm_block_enabled = true
+perm_block_threshold = 2
+
+[portscan]
+enabled = true
+max_scans = 2
+scan_window_secs = 60
+temp_ban_secs = 86400
+perm_block_enabled = true
+log_prefix = "fwbull-sip-scan: "
+
+[geoip]
+enabled = true
+db_path = "/etc/fwbull/geoip"
+# Restrict or deny countries with high rates of automated SIP toll-fraud
+cc_deny = ["CN", "RU", "IR", "KP"]
+
+[portflood]
+enabled = true
+
+[[portflood.rules]]
+port = 5060
+protocol = "udp"
+max_hits = 50
+window_secs = 5
+
+[[portflood.rules]]
+port = 22
+protocol = "tcp"
+max_hits = 5
+window_secs = 60
+
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"

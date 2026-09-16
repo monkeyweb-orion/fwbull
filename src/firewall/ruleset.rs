@@ -94,6 +94,14 @@ impl RulesetBuilder {
             }
         }
 
+        if config.cluster_profile.enabled {
+            writeln!(out, "    set cluster_nodes_ipv4 {{").unwrap();
+            writeln!(out, "        type ipv4_addr").unwrap();
+            writeln!(out, "        flags interval").unwrap();
+            Self::render_set_elements(&mut out, &config.cluster_profile.nodes, false);
+            writeln!(out, "    }}").unwrap();
+        }
+
         if config.network.enable_ipv6 {
             writeln!(out, "    set allow_ipv6 {{").unwrap();
             writeln!(out, "        type ipv6_addr").unwrap();
@@ -154,6 +162,14 @@ impl RulesetBuilder {
                     Self::render_set_elements(&mut out, &rule_cidrs, true);
                     writeln!(out, "    }}").unwrap();
                 }
+            }
+
+            if config.cluster_profile.enabled {
+                writeln!(out, "    set cluster_nodes_ipv6 {{").unwrap();
+                writeln!(out, "        type ipv6_addr").unwrap();
+                writeln!(out, "        flags interval").unwrap();
+                Self::render_set_elements(&mut out, &config.cluster_profile.nodes, true);
+                writeln!(out, "    }}").unwrap();
             }
         }
 
@@ -332,6 +348,36 @@ impl RulesetBuilder {
             writeln!(out, "        udp dport {} accept", udp_ports).unwrap();
         }
 
+        // Cluster Profile preset port rules
+        if config.cluster_profile.enabled {
+            if let Some(preset) = config.cluster_profile.preset {
+                let (tcp_ports, udp_ports, allow_esp) = preset.ports();
+                if !tcp_ports.is_empty() {
+                    let ports_str = Self::format_port_list(&tcp_ports);
+                    writeln!(out, "        # Cluster Profile ({:?}) TCP ports", preset).unwrap();
+                    writeln!(out, "        tcp dport {} ip saddr @cluster_nodes_ipv4 accept", ports_str).unwrap();
+                    if config.network.enable_ipv6 {
+                        writeln!(out, "        tcp dport {} ip6 saddr @cluster_nodes_ipv6 accept", ports_str).unwrap();
+                    }
+                }
+                if !udp_ports.is_empty() {
+                    let ports_str = Self::format_port_list(&udp_ports);
+                    writeln!(out, "        # Cluster Profile ({:?}) UDP ports", preset).unwrap();
+                    writeln!(out, "        udp dport {} ip saddr @cluster_nodes_ipv4 accept", ports_str).unwrap();
+                    if config.network.enable_ipv6 {
+                        writeln!(out, "        udp dport {} ip6 saddr @cluster_nodes_ipv6 accept", ports_str).unwrap();
+                    }
+                }
+                if allow_esp {
+                    writeln!(out, "        # Cluster Profile IPsec ESP protocol for overlay encryption").unwrap();
+                    writeln!(out, "        ip protocol esp ip saddr @cluster_nodes_ipv4 accept").unwrap();
+                    if config.network.enable_ipv6 {
+                        writeln!(out, "        ip6 nexthdr esp ip6 saddr @cluster_nodes_ipv6 accept").unwrap();
+                    }
+                }
+            }
+        }
+
         // Portscan logging (log SYN packets to closed ports)
         if config.portscan.enabled {
             writeln!(out, "        # Log TCP SYN scans to closed ports").unwrap();
@@ -361,6 +407,44 @@ impl RulesetBuilder {
         // 4. Forward Chain
         writeln!(out, "\n    chain forward {{").unwrap();
         writeln!(out, "        type filter hook forward priority -10; policy drop;").unwrap();
+        writeln!(out, "        # Allow established and related connections").unwrap();
+        writeln!(out, "        ct state established,related accept").unwrap();
+        writeln!(out, "        # Drop invalid connection states").unwrap();
+        writeln!(out, "        ct state invalid drop").unwrap();
+
+        if config.containers.enabled {
+            if config.containers.filter_forward {
+                writeln!(out, "        # Filter threats and banned IPs on forwarded/container traffic").unwrap();
+                writeln!(out, "        ip saddr @allow_ipv4 accept").unwrap();
+                writeln!(out, "        ip saddr @deny_ipv4 drop").unwrap();
+                writeln!(out, "        ip saddr @temp_deny_ipv4 drop").unwrap();
+                writeln!(out, "        ip saddr . tcp dport @port_ban_tcp_v4 drop").unwrap();
+                writeln!(out, "        ip saddr . udp dport @port_ban_udp_v4 drop").unwrap();
+                writeln!(out, "        ip saddr @threat_feed_ipv4 drop").unwrap();
+                if config.network.enable_ipv6 {
+                    writeln!(out, "        ip6 saddr @allow_ipv6 accept").unwrap();
+                    writeln!(out, "        ip6 saddr @deny_ipv6 drop").unwrap();
+                    writeln!(out, "        ip6 saddr @temp_deny_ipv6 drop").unwrap();
+                    writeln!(out, "        ip6 saddr . tcp dport @port_ban_tcp_v6 drop").unwrap();
+                    writeln!(out, "        ip6 saddr . udp dport @port_ban_udp_v6 drop").unwrap();
+                    writeln!(out, "        ip6 saddr @threat_feed_ipv6 drop").unwrap();
+                }
+            }
+
+            let ifaces = config.containers.all_interfaces();
+            if !ifaces.is_empty() {
+                let iface_list = if ifaces.len() == 1 {
+                    format!("\"{}\"", ifaces[0])
+                } else {
+                    let items: Vec<String> = ifaces.iter().map(|s| format!("\"{}\"", s)).collect();
+                    format!("{{ {} }}", items.join(", "))
+                };
+                writeln!(out, "        # Allow container bridge and overlay interfaces").unwrap();
+                writeln!(out, "        iifname {} accept", iface_list).unwrap();
+                writeln!(out, "        oifname {} accept", iface_list).unwrap();
+            }
+        }
+
         writeln!(out, "    }}").unwrap();
 
         writeln!(out, "}}").unwrap();
@@ -462,4 +546,38 @@ mod tests {
         assert!(ruleset.contains("ip saddr @temp_deny_ipv4 tcp dport 8888 accept"));
         assert!(ruleset.contains("tcp dport 8888 accept"));
     }
+
+    #[test]
+    fn test_ruleset_builder_with_containers_and_cluster_profile() {
+        let mut cfg = FwConfig::default();
+        cfg.containers.enabled = true;
+        cfg.containers.custom_interfaces = vec!["tailscale*".to_string()];
+        cfg.containers.filter_forward = true;
+
+        cfg.cluster_profile.enabled = true;
+        cfg.cluster_profile.preset = Some(crate::config::ClusterPreset::DockerSwarm);
+        cfg.cluster_profile.nodes.push(ipnet::IpNet::from_str("10.0.0.1/32").unwrap());
+        cfg.cluster_profile.nodes.push(ipnet::IpNet::from_str("10.0.0.2/32").unwrap());
+
+        let ruleset = RulesetBuilder::build(&cfg);
+
+        // Sets
+        assert!(ruleset.contains("set cluster_nodes_ipv4 {"));
+        assert!(ruleset.contains("10.0.0.1/32, 10.0.0.2/32"));
+
+        // Cluster Input rules
+        assert!(ruleset.contains("tcp dport { 2377, 7946 } ip saddr @cluster_nodes_ipv4 accept"));
+        assert!(ruleset.contains("udp dport { 7946, 4789 } ip saddr @cluster_nodes_ipv4 accept"));
+        assert!(ruleset.contains("ip protocol esp ip saddr @cluster_nodes_ipv4 accept"));
+
+        // Forward Chain rules
+        assert!(ruleset.contains("chain forward {"));
+        assert!(ruleset.contains("ct state established,related accept"));
+        assert!(ruleset.contains("ct state invalid drop"));
+        assert!(ruleset.contains("ip saddr @deny_ipv4 drop"));
+        assert!(ruleset.contains("ip saddr @threat_feed_ipv4 drop"));
+        assert!(ruleset.contains("iifname { \"docker0\", \"br-*\", \"cni0\", \"flannel.*\", \"cali*\", \"tun*\", \"tailscale*\" } accept"));
+        assert!(ruleset.contains("oifname { \"docker0\", \"br-*\", \"cni0\", \"flannel.*\", \"cali*\", \"tun*\", \"tailscale*\" } accept"));
+    }
 }
+

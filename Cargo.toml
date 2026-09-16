@@ -41,6 +41,10 @@ name = "fwbulltop"
 path = "src/bin/fwbulltop.rs"
 required-features = ["tui"]
 
+[[bin]]
+name = "fwbull-api"
+path = "src/bin/fwbull-api.rs"
+
 [profile.release]
 opt-level = 3
 lto = "fat"
@@ -58,8 +62,10 @@ priority = "optional"
 assets = [
     ["target/release/fwbull", "usr/sbin/fwbull", "755"],
     ["target/release/fwbulltop", "usr/sbin/fwbulltop", "755"],
+    ["target/release/fwbull-api", "usr/sbin/fwbull-api", "755"],
     ["fwbull.toml", "etc/fwbull/fwbull.toml", "644"],
     ["systemd/fwbull.service", "lib/systemd/system/fwbull.service", "644"],
+    ["systemd/fwbull-api.service", "lib/systemd/system/fwbull-api.service", "644"],
     ["man/fwbull.8", "usr/share/man/man8/fwbull.8", "644"],
     ["man/fwbull.toml.5", "usr/share/man/man5/fwbull.toml.5", "644"],
 ]
@@ -69,8 +75,10 @@ maintainer-scripts = "packaging/debian"
 assets = [
     { source = "target/release/fwbull", dest = "/usr/sbin/fwbull", mode = "755" },
     { source = "target/release/fwbulltop", dest = "/usr/sbin/fwbulltop", mode = "755" },
+    { source = "target/release/fwbull-api", dest = "/usr/sbin/fwbull-api", mode = "755" },
     { source = "fwbull.toml", dest = "/etc/fwbull/fwbull.toml", mode = "644", config = true },
     { source = "systemd/fwbull.service", dest = "/usr/lib/systemd/system/fwbull.service", mode = "644" },
+    { source = "systemd/fwbull-api.service", dest = "/usr/lib/systemd/system/fwbull-api.service", mode = "644" },
     { source = "man/fwbull.8", dest = "/usr/share/man/man8/fwbull.8", mode = "644" },
     { source = "man/fwbull.toml.5", dest = "/usr/share/man/man5/fwbull.toml.5", mode = "644" },
 ]

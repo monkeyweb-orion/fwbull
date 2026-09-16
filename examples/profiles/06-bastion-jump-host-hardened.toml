@@ -1,0 +1,100 @@
+# ==============================================================================
+# 🛡️ fwbull Production Profile: Ultra-Hardened Bastion & Jump Host
+# ==============================================================================
+# Recommended for: Secure Jump Hosts, DMZ Bastions, and Critical Infrastructure
+#                  Management gateways.
+#
+# Key Features:
+# - Stealth SSH via Dynamic Port Knocking (Sequence: 7001 -> 7002 -> 7003 TCP).
+# - Zero-tolerance LFD: Permanent ban after 2 failed authentication attempts.
+# - Strict GeoIP Whitelist (`cc_allow`): Blocks all countries except authorized regions.
+# - Automated DirWatch & Process Watchdog monitoring `/tmp` and volatile memory.
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-bastion-drop: "
+
+[ports]
+# Note: SSH (22) is NOT opened by default in tcp_in; it is unlocked on-demand via Port Knocking!
+tcp_in = [9100]
+tcp_out = [22, 53, 80, 443]
+udp_in = []
+udp_out = [53, 123]
+icmp_in = false # Stealth mode: do not respond to ping probes from internet
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = false
+drop_invalid_packets = true
+tcp_syncookies = true
+syn_backlog = 4096
+protect_ip_spoofing = true
+strict_reverse_path_filtering = true
+ignore_broadcast_icmp = true
+ignore_bogus_error_responses = true
+
+[lists]
+allow_ips = [
+    # "203.0.113.100/32", # Chief Security Officer Static IP
+]
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+]
+
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 2
+failure_window_secs = 600
+temp_ban_secs = 86400        # 24h temp ban
+perm_block_enabled = true
+perm_block_threshold = 2    # Permanent ban on 2nd offense
+
+[portscan]
+enabled = true
+max_scans = 1
+scan_window_secs = 60
+temp_ban_secs = 86400
+perm_block_enabled = true
+log_prefix = "fwbull-bastion-scan: "
+
+[portknocking]
+enabled = true
+
+[[portknocking.services]]
+name = "Stealth-SSH"
+target_port = 22
+sequence = [7001, 7002, 7003]
+protocol = "tcp"
+window_secs = 10
+open_secs = 60
+
+[geoip]
+enabled = true
+db_path = "/etc/fwbull/geoip"
+# Restrict access exclusively to operating countries (e.g. Brazil and US)
+cc_allow = ["BR", "US"]
+
+[dirwatch]
+enabled = true
+paths = ["/tmp", "/dev/shm", "/var/tmp"]
+quarantine = true
+scan_extensions = ["sh", "py", "elf", "so", "php"]
+check_elf = true
+
+[process_watchdog]
+enabled = true
+interval_secs = 2
+max_runtime_secs = 3600
+max_rss_mb = 300
+check_temp_dirs = true
+kill_process = true
+
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"

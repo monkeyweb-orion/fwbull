@@ -1,0 +1,130 @@
+# ==============================================================================
+# FWBULL PRODUCTION PROFILE: 10-nodejs-microservices-vps.toml
+#
+# ROLE: Modern Application VPS (Node.js, Next.js, PM2, Python/FastAPI, Go/Rust)
+# OBJECTIVE:
+#   - Protect full-stack web applications, microservices, and background workers.
+#   - Expose public HTTP/HTTPS (80, 443) for Reverse Proxies (Nginx, Caddy, Traefik).
+#   - Isolate backend internal application ports (3000, 5000, 8000, 8080) so only
+#     localhost and trusted internal CIDRs can reach them.
+#   - Mitigate HTTP request floods, Slowloris, WebSocket exhaustion, and brute-force scans.
+#   - Monitor Nginx/PM2 application logs for exploit probes (.env, wp-login, git).
+# ==============================================================================
+
+[general]
+mode = "production"
+log_level = "info"
+ruleset_backup_path = "/var/backups/fwbull/ruleset_backup.json"
+state_file = "/var/lib/fwbull/state.json"
+
+[nftables]
+table_name = "fwbull"
+input_chain = "FWBULL_INPUT"
+output_chain = "FWBULL_OUTPUT"
+forward_chain = "FWBULL_FORWARD"
+dry_run = false
+manage_base_chains = true
+default_input_policy = "drop"
+default_output_policy = "accept"
+default_forward_policy = "drop"
+
+[network]
+# Only expose public Web and SSH. Backend Node.js apps (3000, 8080) stay private.
+tcp_in = [
+    22,    # SSH Administration (or custom SSH port)
+    80,    # HTTP (Reverse Proxy / ACME Challenge)
+    443    # HTTPS (TLS Traffic, HTTP/2, WebSockets)
+]
+tcp_out = [
+    53,    # DNS lookups
+    80,    # HTTP Outbound (Package managers: npm, yarn, pnpm, pip, cargo)
+    443,   # HTTPS Outbound (External APIs, Stripe, AWS S3, OAuth, GitHub)
+    123    # NTP Time Sync
+]
+udp_in = [
+    443    # HTTP/3 (QUIC) for modern web applications
+]
+udp_out = [
+    53,    # DNS lookups
+    123    # NTP Time Sync
+]
+
+# Standard ICMP diagnostics
+icmp_in = ["echo-request", "destination-unreachable", "time-exceeded", "parameter-problem"]
+icmp_out = ["echo-request", "destination-unreachable", "time-exceeded", "parameter-problem"]
+
+# Trusted development machines, CI/CD runners (GitHub Actions, GitLab CI), and staging VPCs
+trusted_cidrs = [
+    "127.0.0.1/32",
+    "::1/128",
+    "10.0.0.0/8",       # Private VPC / Internal Docker subnet
+    "172.16.0.0/12",    # Container bridge networks
+    "192.168.10.0/24"   # Office VPN / Developer Bastion
+]
+
+[dos_protection]
+enabled = true
+# Protect reverse proxy and application event-loop from TCP SYN floods
+syn_flood_rate = "300/second"
+syn_flood_burst = 500
+
+# Aggressive port scan detection against vulnerability scanning bots
+port_scan_detection = true
+port_scan_threshold = 10
+port_scan_window_secs = 20
+
+# Port flood limits on HTTP/HTTPS to prevent rapid layer-4 DoS
+port_flood_limits = [
+    "80:tcp:120/minute:40",
+    "443:tcp:200/minute:80"
+]
+
+# Limit concurrent TCP connections per IP to mitigate Slowloris and connection exhaustion
+connlimit_per_ip = [
+    "80:tcp:40",
+    "443:tcp:60"
+]
+
+[lfd]
+enabled = true
+poll_interval_secs = 2
+history_cleanup_interval_secs = 3600
+temp_ban_duration_secs = 3600    # 1-hour temporary ban
+max_failed_attempts = 5          # 5 malicious requests = ban
+auto_unban = true
+
+# Watch SSH, Reverse Proxy (Nginx/Caddy), and Node.js application/PM2 log files
+watched_logs = [
+    "/var/log/auth.log",
+    "/var/log/nginx/access.log",
+    "/var/log/nginx/error.log",
+    "/var/log/caddy/access.log",
+    "/var/log/pm2/combined.log",
+    "/var/log/app/errors.log"
+]
+
+custom_rules = [
+    # SSH Brute Force
+    { name = "SSH Failed Auth", regex = "Failed password for (?:invalid user )?\\S+ from (?P<ip>[0-9a-fA-F:.]+) port", trigger_count = 3, ban_seconds = 3600 },
+    # Web Vulnerability Probes: .env, wp-config, aws credentials, .git
+    { name = "Web Environment File Probe", regex = "\"(?:GET|POST|HEAD) /(?:\\.env|\\.git/|wp-config\\.php|aws\\.yml|config\\.json|\\.aws/)", trigger_count = 1, ban_seconds = 86400 },
+    # Path Traversal & Remote Code Execution probes in URL
+    { name = "Path Traversal Probe", regex = "\"(?:GET|POST) [^\"]*(?:\\.\\./|\\.\\.\\\\|/etc/passwd|/proc/self|eval-stdin)", trigger_count = 1, ban_seconds = 86400 },
+    # Node.js / Express 401 Unauthorized API Brute Force (Custom app log format)
+    { name = "API Auth Brute Force", regex = "\\[AUTH_FAIL\\] ip=(?P<ip>[0-9a-fA-F:.]+) path=/api/v[0-9]+/auth", trigger_count = 5, ban_seconds = 7200 },
+    # Rapid 404/403 automated vulnerability scanners (Nikto, Nuclei, Sqlmap)
+    { name = "Scanner User-Agent Probe", regex = "\"(?:sqlmap|Nikto|Nuclei|masscan|zgrab)\"", trigger_count = 1, ban_seconds = 86400 }
+]
+
+[threat_intelligence]
+enabled = true
+update_interval_hours = 12
+feeds = [
+    { name = "FireHOL Level 1", url = "https://iplists.firehol.org/files/firehol_level1.netset", confidence_threshold = 90 },
+    { name = "AlienVault IP Reputation", url = "http://reputation.alienvault.com/reputation.data", confidence_threshold = 80 }
+]
+
+[messenger]
+enabled = false
+providers = ["slack", "discord", "telegram"]
+notify_on = ["ban", "unban", "permanent_ban", "dos_alert"]

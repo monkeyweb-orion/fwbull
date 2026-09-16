@@ -1,0 +1,131 @@
+# ==============================================================================
+# 🌐 fwbull Production Profile: Web Hosting & LAMP/LEMP Stack
+# ==============================================================================
+# Recommended for: CPanel, DirectAdmin, Plesk, Nginx/Apache WordPress, Magento,
+#                  Laravel, Node.js and e-commerce web applications.
+#
+# Key Features:
+# - Standard Web (80, 443) and Mail ports (25, 465, 587, 993, 110)
+# - Aggressive LFD watching SSH, Dovecot, Postfix and Web probes
+# - Automated Threat Intelligence blocklist sync (Spamhaus, AbuseIPDB)
+# - Temporary ban escalation to permanent block after 3 violations
+# - Interactive Messenger page on port 8888 for blocked customers
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-web-drop: "
+
+[ports]
+# Inbound TCP: SSH (22), HTTP (80), HTTPS (443), Mail (25, 465, 587, 993, 110), Web Admin API (8088), Messenger (8888), Metrics (9100)
+tcp_in = [22, 80, 443, 25, 465, 587, 993, 110, 8088, 8888, 9100]
+# Outbound TCP: HTTP, HTTPS, DNS, SMTP relay, NTP
+tcp_out = [22, 53, 80, 443, 587, 25]
+udp_in = [53, 123]
+udp_out = [53, 123]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = true
+drop_invalid_packets = true
+tcp_syncookies = true
+syn_backlog = 4096
+protect_ip_spoofing = true
+strict_reverse_path_filtering = true
+
+[lists]
+allow_ips = [
+    # "203.0.113.50/32", # Admin Office IP
+]
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+    "::1/128",
+]
+
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log" # Use /var/log/secure on RHEL/Rocky/AlmaLinux
+max_failures = 5
+failure_window_secs = 300
+temp_ban_secs = 3600
+perm_block_enabled = true
+perm_block_threshold = 3
+
+[portscan]
+enabled = true
+max_scans = 3
+scan_window_secs = 60
+temp_ban_secs = 7200
+perm_block_enabled = false
+log_prefix = "fwbull-web-scan: "
+
+[synflood]
+enabled = true
+rate_per_second = 100
+burst_limit = 200
+
+[connlimit]
+enabled = true
+
+[[connlimit.rules]]
+port = 80
+protocol = "tcp"
+max_connections = 150
+
+[[connlimit.rules]]
+port = 443
+protocol = "tcp"
+max_connections = 250
+
+[[connlimit.rules]]
+port = 22
+protocol = "tcp"
+max_connections = 5
+
+[portflood]
+enabled = true
+
+[[portflood.rules]]
+port = 22
+protocol = "tcp"
+max_hits = 6
+window_secs = 60
+
+[messenger]
+enabled = true
+port = 8888
+title = "Access Temporarily Suspended - Security Firewall"
+custom_message = "Your IP address was temporarily restricted due to excessive failed login attempts or policy violations."
+support_email = "support@yourdomain.com"
+
+[api]
+enabled = true
+bind_addr = "127.0.0.1:8088"
+auth_token = "change_me_to_a_secure_random_token_12345"
+allow_origins = ["*"]
+
+[threat_intel]
+enabled = true
+sync_interval_secs = 3600
+abuseipdb_min_confidence = 80
+abuseipdb_max_age_days = 30
+abuseipdb_limit = 10000
+
+[[threat_intel.feeds]]
+name = "Spamhaus-DROP"
+url = "https://www.spamhaus.org/drop/drop.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "Spamhaus-EDROP"
+url = "https://www.spamhaus.org/drop/edrop.txt"
+enabled = true
+
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"

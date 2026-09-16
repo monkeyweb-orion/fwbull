@@ -50,3 +50,30 @@ The project SHALL provide a comprehensive testing and validation guide (`docs/05
 #### Scenario: User executes chaos and extreme stress benchmarks
 - **WHEN** an operator consults the testing documentation to benchmark resilience under attack
 - **THEN** step-by-step instructions for running 1M IP saturation, ReDoS resistance, packet floods, and process crash recovery tests are provided with expected benchmark thresholds.
+
+### Requirement: Operating System & Platform Compatibility Matrix Guide
+The project SHALL provide a dedicated, official compatibility reference document (`docs/compatibility.md`) specifying certified Linux distributions, minimum and recommended Linux kernel versions, required netfilter kernel config symbols/modules, supported virtualization hypervisors, cloud provider environments, container runtime considerations, and explicitly unsupported legacy platforms.
+
+#### Scenario: User evaluates distribution and kernel compatibility
+- **WHEN** an operator consults `docs/compatibility.md` prior to installing `fwbull`
+- **THEN** a clear compatibility matrix listing supported distributions (Debian, Ubuntu, RHEL/Rocky/Alma/Oracle Linux, Fedora, Alpine, Amazon Linux, openSUSE, Arch) and kernel version thresholds (minimum Linux 4.18+, recommended 5.4+/6.x+) is provided.
+
+#### Scenario: User checks cloud and virtualization support
+- **WHEN** an operator deploys `fwbull` in virtualized (KVM, Proxmox, VMware) or cloud environments (AWS, GCP, Azure, Hetzner, DigitalOcean)
+- **THEN** explicit guidance on networking capabilities (`CAP_NET_ADMIN`, `CAP_NET_RAW`), LXC nesting requirements, and cloud provider considerations is documented.
+
+#### Scenario: User checks unsupported legacy systems
+- **WHEN** an operator queries compatibility for legacy or non-standard environments (CentOS 7, Ubuntu <= 16.04, WSL1, rootless unprivileged containers)
+- **THEN** the documentation clearly flags these platforms as unsupported and explains the underlying kernel/nftables technical limitations.
+
+### Requirement: Production Configuration Profiles Catalog
+The project SHALL provide a dedicated catalog of production-ready configuration profiles in `examples/profiles/` representing standard enterprise deployment scenarios, including Web Hosting/LEMP, Hardened Databases, Kubernetes/Container Nodes, VoIP/Asterisk, VPN Gateways, Bastion Jump Hosts, Game Servers, and Authoritative DNS Servers.
+
+#### Scenario: User evaluates and applies a production profile
+- **WHEN** an operator selects an example profile from `examples/profiles/` for their infrastructure role
+- **THEN** the TOML file parses cleanly according to the `FwConfig` schema, provides commented tuning explanations for all relevant sections, and enforces security defaults appropriate for that specific workload.
+
+#### Scenario: Automated validation of all profile configurations
+- **WHEN** the test suite executes
+- **THEN** every `.toml` profile located in `examples/profiles/` is parsed and validated against `FwConfig::from_file` without syntax or semantic errors.
+

@@ -75,3 +75,31 @@ fn test_fuzz_custom_lfd_rules() {
         assert!(res.is_err(), "Invalid regex was expected to fail gracefully");
     }
 }
+
+#[test]
+fn test_all_production_profiles_parse_successfully() {
+    let profiles_dir = std::path::Path::new("examples/profiles");
+    assert!(profiles_dir.exists(), "examples/profiles directory must exist");
+
+    let entries = std::fs::read_dir(profiles_dir).expect("Failed to read examples/profiles directory");
+    let mut profile_count = 0;
+
+    for entry in entries {
+        let entry = entry.expect("Valid directory entry");
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) == Some("toml") {
+            profile_count += 1;
+            let config = FwConfig::from_file(&path);
+            assert!(
+                config.is_ok(),
+                "Profile {:?} failed to parse with error: {:?}",
+                path,
+                config.err()
+            );
+            let cfg = config.unwrap();
+            assert!(!cfg.network.table_name.is_empty(), "Table name must not be empty in {:?}", path);
+        }
+    }
+
+    assert!(profile_count >= 8, "Expected at least 8 production profiles, found {}", profile_count);
+}

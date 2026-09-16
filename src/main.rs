@@ -277,16 +277,19 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
 
-            // Initialize Unix Domain Socket IPC (Plugins & Control)
-            if config.plugins.enabled {
-                info!("Initializing Unix Domain Socket IPC for external plugins...");
+            // Initialize Unix Domain Socket IPC (Plugins & Control / Admin API)
+            if config.plugins.enabled || config.api.enabled {
+                info!("Initializing Unix Domain Socket IPC for plugins and fwbull-api...");
+                let control_sock = config.plugins.control_socket.clone().or_else(|| Some(std::path::PathBuf::from("/run/fwbull/control.sock")));
+                let events_sock = if config.plugins.enabled { config.plugins.events_socket.clone() } else { None };
                 let ipc_server = std::sync::Arc::new(fwbull::events::ipc::IpcServer::new(
-                    config.plugins.events_socket.clone(),
-                    config.plugins.control_socket.clone(),
+                    events_sock,
+                    control_sock,
                     event_bus.clone(),
                     backend.clone(),
                     table_name.clone(),
                     config.lists.deny_file.clone(),
+                    Some(metrics_registry.clone()),
                 ));
                 ipc_server.start().await;
             }
@@ -454,9 +457,14 @@ async fn main() -> anyhow::Result<()> {
                 let selective_ban = config.lfd.selective_ban;
 
                 // 1. Primary system authentication log watcher
-                if let Some(log_path) = config.lfd.resolved_log_path() {
-                    info!("LFD enabled. Monitoring default auth log at {:?}", log_path);
-                    let watcher = fwbull::lfd::watcher::LogWatcher::new(log_path);
+                let use_journald = config.lfd.should_use_journald();
+                let log_path_opt = if !use_journald {
+                    config.lfd.resolved_log_path()
+                } else {
+                    None
+                };
+
+                if use_journald || log_path_opt.is_some() {
                     let detector = fwbull::lfd::detector::AuthLogDetector::new();
                     let mut tracker = fwbull::lfd::tracker::FailureTracker::new(
                         config.lfd.max_failures,
@@ -477,180 +485,189 @@ async fn main() -> anyhow::Result<()> {
                     let escalator_clone = escalator.clone();
                     let deny_file_clone = deny_file_path.clone();
                     let bus_clone = event_bus.clone();
+                    let journal_units = config.lfd.journal_units.clone();
 
                     tokio::spawn(async move {
                         let b = NftablesBackend::new();
-                        let _ = watcher
-                            .watch(|line| {
-                                // 1. LFD Auth failures check
-                                if let Some(event) = detector.detect(line) {
-                                    if ignore_list_clone.is_ignored(event.ip) {
-                                        info!("LFD Notice: IP {} is in IGNORE list. Skipping ban.", event.ip);
+                        let mut handler = |line: &str| {
+                            // 1. LFD Auth failures check
+                            if let Some(event) = detector.detect(line) {
+                                if ignore_list_clone.is_ignored(event.ip) {
+                                    info!("LFD Notice: IP {} is in IGNORE list. Skipping ban.", event.ip);
+                                    return;
+                                }
+
+                                info!(
+                                    "LFD Event: Auth failure from {} on service {}",
+                                    event.ip, event.service
+                                );
+                                let action = tracker.record_failure(event.ip);
+                                match action {
+                                    fwbull::lfd::tracker::TrackAction::UnderThreshold(c, max) => {
+                                        info!(
+                                            "IP {} failed login (attempt {}/{})",
+                                            event.ip, c, max
+                                        );
+                                    }
+                                    fwbull::lfd::tracker::TrackAction::BanTriggered(c) => {
+                                        let ip_str = event.ip.to_string();
+                                        let b_clone = b.clone();
+                                        let t_name = table_name_clone.clone();
+                                        let d_path = deny_file_clone.clone();
+                                        let esc = escalator_clone.clone();
+                                        let service = event.service.clone();
+                                        let bus = bus_clone.clone();
+                                        let ports = event.ports.clone();
+
+                                        tokio::spawn(async move {
+                                            let esc_action = {
+                                                let mut esc_guard = esc.lock().await;
+                                                esc_guard.record_temp_ban(event.ip)
+                                            };
+
+                                            match esc_action {
+                                                fwbull::lfd::escalation::EscalationAction::PermanentBan(count) => {
+                                                    warn!(
+                                                         "🚨 LFD PERMANENT BAN: IP {} reached {} temporary bans. Promoting to PERMANENT DENY!",
+                                                        event.ip, count
+                                                    );
+                                                    let comment = format!("LFD permanent ban (repeated {} offender)", service);
+                                                    let _ = IpSetManager::remove_ip(&b_clone, &t_name, &ip_str, SetKind::TempDeny, None).await;
+                                                    if selective_ban && !ports.is_empty() {
+                                                        for &p in &ports {
+                                                            let _ = IpSetManager::remove_port_ban(&b_clone, &t_name, event.ip, p, false).await;
+                                                        }
+                                                    }
+                                                    let _ = IpSetManager::add_ip(
+                                                        &b_clone,
+                                                        &t_name,
+                                                        &ip_str,
+                                                        SetKind::Deny,
+                                                        None,
+                                                        Some(&comment),
+                                                        d_path.as_deref(),
+                                                    ).await;
+                                                    bus.publish(fwbull::events::SecurityEvent::permanent_ban(
+                                                        event.ip,
+                                                        service,
+                                                        count,
+                                                        comment,
+                                                    ));
+                                                }
+                                                fwbull::lfd::escalation::EscalationAction::TempBan(ban_count, max_bans) => {
+                                                    warn!(
+                                                        "🚨 LFD TRIGGER: IP {} exceeded failure limit ({} attempts, ban {}/{}). Applying temporary ban for {}s!",
+                                                        event.ip, c, ban_count, max_bans, temp_ban_secs
+                                                    );
+                                                    let comment = format!("LFD brute force ({})", service);
+
+                                                    if selective_ban && !ports.is_empty() {
+                                                        for &p in &ports {
+                                                            let _ = IpSetManager::add_port_ban(
+                                                                &b_clone,
+                                                                &t_name,
+                                                                event.ip,
+                                                                p,
+                                                                false,
+                                                                Some(temp_ban_secs),
+                                                                Some(&comment),
+                                                            )
+                                                            .await;
+                                                        }
+                                                        info!("✅ LFD successfully banned {} on ports {:?} for {}s", ip_str, ports, temp_ban_secs);
+                                                        bus.publish(fwbull::events::SecurityEvent::temp_ban_with_ports(
+                                                            event.ip,
+                                                            service,
+                                                            ports,
+                                                            temp_ban_secs,
+                                                            comment,
+                                                        ));
+                                                    } else {
+                                                        if let Err(e) = IpSetManager::add_ip(
+                                                            &b_clone,
+                                                            &t_name,
+                                                            &ip_str,
+                                                            SetKind::TempDeny,
+                                                            Some(temp_ban_secs),
+                                                            Some(&comment),
+                                                            None,
+                                                        )
+                                                        .await
+                                                        {
+                                                            error!("Failed to apply LFD ban on {}: {}", ip_str, e);
+                                                        } else {
+                                                            info!("✅ LFD successfully banned {} for {}s", ip_str, temp_ban_secs);
+                                                            bus.publish(fwbull::events::SecurityEvent::temp_ban(
+                                                                event.ip,
+                                                                service,
+                                                                temp_ban_secs,
+                                                                comment,
+                                                            ));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+
+                            // 2. Portscan detection check
+                            if portscan_enabled {
+                                if let Some(scan_event) = portscan_detector.detect(line) {
+                                    if ignore_list_clone.is_ignored(scan_event.src_ip) {
                                         return;
                                     }
 
                                     info!(
-                                        "LFD Event: Auth failure from {} on service {}",
-                                        event.ip, event.service
+                                        "Portscan Event: Blocked connection from {} to port {} ({})",
+                                        scan_event.src_ip, scan_event.dst_port, scan_event.proto
                                     );
-                                    let action = tracker.record_failure(event.ip);
-                                    match action {
-                                        fwbull::lfd::tracker::TrackAction::UnderThreshold(c, max) => {
-                                            info!(
-                                                "IP {} failed login (attempt {}/{})",
-                                                event.ip, c, max
-                                            );
-                                        }
-                                        fwbull::lfd::tracker::TrackAction::BanTriggered(c) => {
-                                            let ip_str = event.ip.to_string();
-                                            let b_clone = b.clone();
-                                            let t_name = table_name_clone.clone();
-                                            let d_path = deny_file_clone.clone();
-                                            let esc = escalator_clone.clone();
-                                            let service = event.service.clone();
-                                            let bus = bus_clone.clone();
-                                            let ports = event.ports.clone();
-
-                                            tokio::spawn(async move {
-                                                let esc_action = {
-                                                    let mut esc_guard = esc.lock().await;
-                                                    esc_guard.record_temp_ban(event.ip)
-                                                };
-
-                                                match esc_action {
-                                                    fwbull::lfd::escalation::EscalationAction::PermanentBan(count) => {
-                                                        warn!(
-                                                             "🚨 LFD PERMANENT BAN: IP {} reached {} temporary bans. Promoting to PERMANENT DENY!",
-                                                            event.ip, count
-                                                        );
-                                                        let comment = format!("LFD permanent ban (repeated {} offender)", service);
-                                                        let _ = IpSetManager::remove_ip(&b_clone, &t_name, &ip_str, SetKind::TempDeny, None).await;
-                                                        if selective_ban && !ports.is_empty() {
-                                                            for &p in &ports {
-                                                                let _ = IpSetManager::remove_port_ban(&b_clone, &t_name, event.ip, p, false).await;
-                                                            }
-                                                        }
-                                                        let _ = IpSetManager::add_ip(
-                                                            &b_clone,
-                                                            &t_name,
-                                                            &ip_str,
-                                                            SetKind::Deny,
-                                                            None,
-                                                            Some(&comment),
-                                                            d_path.as_deref(),
-                                                        ).await;
-                                                        bus.publish(fwbull::events::SecurityEvent::permanent_ban(
-                                                            event.ip,
-                                                            service,
-                                                            count,
-                                                            comment,
-                                                        ));
-                                                    }
-                                                    fwbull::lfd::escalation::EscalationAction::TempBan(ban_count, max_bans) => {
-                                                        warn!(
-                                                            "🚨 LFD TRIGGER: IP {} exceeded failure limit ({} attempts, ban {}/{}). Applying temporary ban for {}s!",
-                                                            event.ip, c, ban_count, max_bans, temp_ban_secs
-                                                        );
-                                                        let comment = format!("LFD brute force ({})", service);
-
-                                                        if selective_ban && !ports.is_empty() {
-                                                            for &p in &ports {
-                                                                let _ = IpSetManager::add_port_ban(
-                                                                    &b_clone,
-                                                                    &t_name,
-                                                                    event.ip,
-                                                                    p,
-                                                                    false,
-                                                                    Some(temp_ban_secs),
-                                                                    Some(&comment),
-                                                                )
-                                                                .await;
-                                                            }
-                                                            info!("✅ LFD successfully banned {} on ports {:?} for {}s", ip_str, ports, temp_ban_secs);
-                                                            bus.publish(fwbull::events::SecurityEvent::temp_ban_with_ports(
-                                                                event.ip,
-                                                                service,
-                                                                ports,
-                                                                temp_ban_secs,
-                                                                comment,
-                                                            ));
-                                                        } else {
-                                                            if let Err(e) = IpSetManager::add_ip(
-                                                                &b_clone,
-                                                                &t_name,
-                                                                &ip_str,
-                                                                SetKind::TempDeny,
-                                                                Some(temp_ban_secs),
-                                                                Some(&comment),
-                                                                None,
-                                                            )
-                                                            .await
-                                                            {
-                                                                error!("Failed to apply LFD ban on {}: {}", ip_str, e);
-                                                            } else {
-                                                                info!("✅ LFD successfully banned {} for {}s", ip_str, temp_ban_secs);
-                                                                bus.publish(fwbull::events::SecurityEvent::temp_ban(
-                                                                    event.ip,
-                                                                    service,
-                                                                    temp_ban_secs,
-                                                                    comment,
-                                                                ));
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    }
-                                }
-
-                                // 2. Portscan detection check
-                                if portscan_enabled {
-                                    if let Some(scan_event) = portscan_detector.detect(line) {
-                                        if ignore_list_clone.is_ignored(scan_event.src_ip) {
-                                            return;
-                                        }
-
-                                        info!(
-                                            "Portscan Event: Blocked connection from {} to port {} ({})",
-                                            scan_event.src_ip, scan_event.dst_port, scan_event.proto
+                                    let action = portscan_tracker.record_failure(scan_event.src_ip);
+                                    if let fwbull::lfd::tracker::TrackAction::BanTriggered(c) = action {
+                                        warn!(
+                                            "🚨 PORTSCAN TRIGGER: IP {} touched {} closed ports. Applying temporary ban for {}s!",
+                                            scan_event.src_ip, c, portscan_ban_secs
                                         );
-                                        let action = portscan_tracker.record_failure(scan_event.src_ip);
-                                        if let fwbull::lfd::tracker::TrackAction::BanTriggered(c) = action {
-                                            warn!(
-                                                "🚨 PORTSCAN TRIGGER: IP {} touched {} closed ports. Applying temporary ban for {}s!",
-                                                scan_event.src_ip, c, portscan_ban_secs
-                                            );
-                                            let ip_str = scan_event.src_ip.to_string();
-                                            let comment = format!("Portscan detector (touched port {})", scan_event.dst_port);
-                                            let b_clone = b.clone();
-                                            let t_name = table_name_clone.clone();
-                                            let bus = bus_clone.clone();
-                                            let dst_port = scan_event.dst_port;
-                                            tokio::spawn(async move {
-                                                let res = IpSetManager::add_ip(
-                                                    &b_clone,
-                                                    &t_name,
-                                                    &ip_str,
-                                                    SetKind::TempDeny,
-                                                    Some(portscan_ban_secs),
-                                                    Some(&comment),
-                                                    None,
-                                                ).await;
-                                                if res.is_ok() {
-                                                    bus.publish(fwbull::events::SecurityEvent::portscan(
-                                                        scan_event.src_ip,
-                                                        vec![dst_port],
-                                                        portscan_ban_secs,
-                                                        comment,
-                                                    ));
-                                                }
-                                            });
-                                        }
+                                        let ip_str = scan_event.src_ip.to_string();
+                                        let comment = format!("Portscan detector (touched port {})", scan_event.dst_port);
+                                        let b_clone = b.clone();
+                                        let t_name = table_name_clone.clone();
+                                        let bus = bus_clone.clone();
+                                        let dst_port = scan_event.dst_port;
+                                        tokio::spawn(async move {
+                                            let res = IpSetManager::add_ip(
+                                                &b_clone,
+                                                &t_name,
+                                                &ip_str,
+                                                SetKind::TempDeny,
+                                                Some(portscan_ban_secs),
+                                                Some(&comment),
+                                                None,
+                                            ).await;
+                                            if res.is_ok() {
+                                                bus.publish(fwbull::events::SecurityEvent::portscan(
+                                                    scan_event.src_ip,
+                                                    vec![dst_port],
+                                                    portscan_ban_secs,
+                                                    comment,
+                                                ));
+                                            }
+                                        });
                                     }
                                 }
-                            })
-                            .await;
+                            }
+                        };
+
+                        if use_journald {
+                            info!("LFD enabled. Monitoring authentication stream directly via systemd-journald (units: {:?})", journal_units);
+                            let journal_watcher = fwbull::lfd::watcher::JournaldWatcher::new(&journal_units);
+                            let _ = journal_watcher.watch(&mut handler).await;
+                        } else if let Some(log_path) = log_path_opt {
+                            info!("LFD enabled. Monitoring default auth log at {:?}", log_path);
+                            let watcher = fwbull::lfd::watcher::LogWatcher::new(log_path);
+                            let _ = watcher.watch(&mut handler).await;
+                        }
                     });
                 }
 

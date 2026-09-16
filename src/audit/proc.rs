@@ -16,11 +16,96 @@ pub struct ListeningSocket {
     pub inode: u64,
     pub pid: Option<u32>,
     pub process_name: Option<String>,
+    pub container_info: Option<String>,
 }
 
 impl ListeningSocket {
     pub fn is_loopback(&self) -> bool {
         self.ip.is_loopback()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerPortMapping {
+    pub port: u16,
+    pub proto: String,
+    pub container_name: String,
+    pub image: String,
+}
+
+pub struct DockerInspector;
+
+impl DockerInspector {
+    pub fn get_container_port_mappings() -> Vec<ContainerPortMapping> {
+        Self::get_container_port_mappings_from_socket("/var/run/docker.sock")
+    }
+
+    pub fn get_container_port_mappings_from_socket(socket_path: &str) -> Vec<ContainerPortMapping> {
+        if !std::path::Path::new(socket_path).exists() {
+            return Vec::new();
+        }
+
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let mut stream = match UnixStream::connect(socket_path) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+
+        let request = "GET /containers/json HTTP/1.0\r\nHost: localhost\r\n\r\n";
+        if stream.write_all(request.as_bytes()).is_err() {
+            return Vec::new();
+        }
+
+        let mut response = String::new();
+        if stream.read_to_string(&mut response).is_err() {
+            return Vec::new();
+        }
+
+        let body = match response.split_once("\r\n\r\n") {
+            Some((_, b)) => b,
+            None => &response,
+        };
+
+        Self::parse_docker_containers_json(body)
+    }
+
+    pub fn parse_docker_containers_json(json_str: &str) -> Vec<ContainerPortMapping> {
+        let mut mappings = Vec::new();
+        if let Ok(containers) = serde_json::from_str::<serde_json::Value>(json_str) {
+            if let Some(arr) = containers.as_array() {
+                for c in arr {
+                    let image = c.get("Image").and_then(|i| i.as_str()).unwrap_or("").to_string();
+                    let name = c.get("Names")
+                        .and_then(|n| n.as_array())
+                        .and_then(|names| names.first())
+                        .and_then(|n| n.as_str())
+                        .unwrap_or("")
+                        .trim_start_matches('/')
+                        .to_string();
+
+                    if let Some(ports) = c.get("Ports").and_then(|p| p.as_array()) {
+                        for p in ports {
+                            if let Some(public_port) = p.get("PublicPort").and_then(|pp| pp.as_u64()) {
+                                let proto = p.get("Type").and_then(|t| t.as_str()).unwrap_or("tcp").to_string();
+                                mappings.push(ContainerPortMapping {
+                                    port: public_port as u16,
+                                    proto,
+                                    container_name: name.clone(),
+                                    image: image.clone(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        mappings
     }
 }
 
@@ -57,6 +142,14 @@ impl ProcNetCollector {
 
         // Deduplicate in case IPv4/IPv6 both report
         sockets.dedup_by(|a, b| a.proto == b.proto && a.port == b.port && a.ip == b.ip);
+
+        // Enrich with Docker container metadata if available
+        let container_mappings = DockerInspector::get_container_port_mappings();
+        for sock in &mut sockets {
+            if let Some(mapping) = container_mappings.iter().find(|m| m.port == sock.port) {
+                sock.container_info = Some(format!("{} ({})", mapping.container_name, mapping.image));
+            }
+        }
 
         sockets
     }
@@ -100,6 +193,7 @@ impl ProcNetCollector {
                     inode,
                     pid,
                     process_name,
+                    container_info: None,
                 });
             }
         }
@@ -125,8 +219,7 @@ impl ProcNetCollector {
         } else {
             let ip_num = u32::from_str_radix(ip_hex, 16).ok()?;
             // Linux kernel writes IPv4 in network byte order hex (little endian memory format)
-            let ip = Ipv4Addr::from(ip_num.to_ne_bytes());
-            Some((IpAddr::V4(ip), port))
+            Some((IpAddr::V4(Ipv4Addr::from(ip_num.to_be())), port))
         }
     }
 
@@ -141,9 +234,9 @@ impl ProcNetCollector {
             let file_name = entry.file_name();
             let pid_str = file_name.to_string_lossy();
             if let Ok(pid) = pid_str.parse::<u32>() {
-                let fd_path = format!("/proc/{}/fd", pid);
-                if let Ok(fd_entries) = fs::read_dir(fd_path) {
-                    let mut process_name: Option<String> = None;
+                let fd_dir = entry.path().join("fd");
+                if let Ok(fd_entries) = fs::read_dir(fd_dir) {
+                    let mut process_name = None;
                     for fd_entry in fd_entries.flatten() {
                         if let Ok(link) = fs::read_link(fd_entry.path()) {
                             let link_str = link.to_string_lossy();
@@ -184,5 +277,37 @@ mod tests {
         let (ip2, port2) = ProcNetCollector::parse_local_address("0100007F:0050", false).unwrap();
         assert_eq!(port2, 80);
         assert_eq!(ip2, IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)));
+    }
+
+    #[test]
+    fn test_docker_containers_json_parsing() {
+        let json_str = r#"[
+            {
+                "Id": "abc123456789",
+                "Names": ["/web-frontend"],
+                "Image": "nginx:alpine",
+                "Ports": [
+                    { "IP": "0.0.0.0", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp" }
+                ]
+            },
+            {
+                "Id": "def987654321",
+                "Names": ["/db-cluster"],
+                "Image": "postgres:15-alpine",
+                "Ports": [
+                    { "IP": "0.0.0.0", "PrivatePort": 5432, "PublicPort": 5432, "Type": "tcp" }
+                ]
+            }
+        ]"#;
+
+        let mappings = DockerInspector::parse_docker_containers_json(json_str);
+        assert_eq!(mappings.len(), 2);
+        assert_eq!(mappings[0].port, 8080);
+        assert_eq!(mappings[0].container_name, "web-frontend");
+        assert_eq!(mappings[0].image, "nginx:alpine");
+
+        assert_eq!(mappings[1].port, 5432);
+        assert_eq!(mappings[1].container_name, "db-cluster");
+        assert_eq!(mappings[1].image, "postgres:15-alpine");
     }
 }

@@ -39,6 +39,13 @@ ignore_ips = ["127.0.0.1/32", "::1/128"]
 # Enable Login Failure Daemon
 enabled = true
 
+# Log capture backend: "auto" (default), "journald", or "file"
+# "auto" detects if a flat log file exists or streams natively from systemd-journald
+backend = "auto"
+
+# Systemd service units to monitor when using journald backend (defaults to common auth services)
+journal_units = ["ssh", "sshd", "dropbear", "dovecot", "postfix"]
+
 # Maximum failed login attempts before temporary ban
 max_failures = 5
 
@@ -154,3 +161,21 @@ enabled = false
 bind_addr = "127.0.0.1:8080"
 auth_token = ""
 allow_origins = ["*"]
+
+[containers]
+# Container runtime and networking awareness (Docker, Docker Swarm, K3s, Kubernetes)
+# Enables filtering on FORWARD chain at priority -10 (eliminating Docker bypass)
+# and automatically allows container bridge/overlay traffic.
+enabled = true
+docker_support = true
+k8s_support = true
+custom_interfaces = []
+filter_forward = true
+
+[cluster_profile]
+# Pre-configured port profiles for cluster orchestrators (restricts ports strictly to member nodes)
+# Presets: "docker-swarm", "k3s", "k8s-control-plane", "k8s-worker"
+enabled = false
+preset = "docker-swarm"
+nodes = []
+

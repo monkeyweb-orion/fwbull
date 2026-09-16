@@ -1,0 +1,88 @@
+# ==============================================================================
+# 🐳 fwbull Production Profile: Kubernetes Node & Docker Container Host
+# ==============================================================================
+# Recommended for: Kubernetes Control Plane & Worker nodes, Docker Swarm hosts,
+#                  Podman servers, and microservices clusters running CNI plugins
+#                  (Calico, Cilium, Flannel, Weave).
+#
+# Key Features:
+# - CNI subnet protection and whitelisting (pod CIDRs, service CIDRs).
+# - Kubelet (10250), etcd (2379-2380), Kube-API (6443), and NodePort ranges (30000:32767).
+# - Multi-node cluster ban synchronization over encrypted mesh channel.
+# - Clean Netfilter coexistence with Docker/iptables bridges.
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-k8s-drop: "
+
+[ports]
+# Kube-API (6443), Kubelet (10250), etcd (2379, 2380), NodePorts (30000:32767), SSH (22), Metrics (9100)
+tcp_in = ["22", "80", "443", "6443", "10250", "2379-2380", "30000-32767", "9100"]
+tcp_out = ["22", "53", "80", "443", "6443", "10250", "2379-2380"]
+udp_in = [53, 4789, 8472] # VXLAN (4789, 8472) for overlay CNI networking
+udp_out = [53, 123, 4789, 8472]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = true
+drop_invalid_packets = false # Allow container bridged NAT traffic
+tcp_syncookies = true
+syn_backlog = 8192
+
+[lists]
+allow_ips = [
+    "10.244.0.0/16",    # Pod Network CIDR (Flannel / Calico default)
+    "10.96.0.0/12",     # Kubernetes Service CIDR
+    "172.17.0.0/16",    # Docker Default Bridge Subnet
+]
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+    "::1/128",
+    "10.244.0.0/16",
+    "172.17.0.0/16",
+]
+
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 5
+failure_window_secs = 300
+temp_ban_secs = 3600
+perm_block_enabled = true
+perm_block_threshold = 3
+
+[portscan]
+enabled = true
+max_scans = 5
+scan_window_secs = 60
+temp_ban_secs = 3600
+perm_block_enabled = false
+log_prefix = "fwbull-k8s-scan: "
+
+[synflood]
+enabled = true
+rate_per_second = 500
+burst_limit = 1000
+
+[cluster]
+enabled = true
+node_id = "k8s-node-01"
+bind_addr = "0.0.0.0:9876"
+peers = [
+    "10.0.0.11:9876",
+    "10.0.0.12:9876",
+]
+cluster_secret = "replace_with_shared_cluster_mesh_hmac_secret_key_32bytes"
+sync_temp_bans = true
+sync_perm_bans = true
+clock_skew_secs = 60
+
+[metrics]
+enabled = true
+bind_addr = "0.0.0.0:9100"
+path = "/metrics"

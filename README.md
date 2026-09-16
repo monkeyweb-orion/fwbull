@@ -54,12 +54,14 @@ sudo bash scripts/uninstall.sh --purge
 
 Detailed documentation is available in the [`docs/`](docs/) directory:
 
+- 🌐 [**Linux & Platform Compatibility Matrix**](docs/compatibility.md) — Certified Linux distributions (Ubuntu, Debian, RHEL, Rocky, Alpine, AL2023), kernel requirements (4.18+ / 5.4+), hypervisor, and cloud support.
 - 🛠️ [**01. Installation & Setup**](docs/01-installation.md) — System prerequisites, kernel requirements, compilation, systemd service setup, and uninstallation.
 - 💻 [**02. CLI Reference**](docs/02-cli-reference.md) — All subcommands (`start`, `stop`, `restart`, `status`, `list`, `audit`, `dry-run`, `daemon`) and quick IP management flags (`-d`, `-a`, `-t`, `-r`, `-s`).
 - ⚙️ [**03. Configuration & Parameterization**](docs/03-configuration.md) — Complete parameter guide for `fwbull.toml`, data types, defaults, and production profiles.
+- 📦 [**Production Configuration Profiles**](examples/profiles/) — Battle-tested profiles for Web Hosting/LEMP, Hardened Databases, Kubernetes/Docker, VoIP/Asterisk, VPNs, Bastions, Game Servers, DNS, Dedicated Mail Servers, and Node.js/Microservices VPS.
 - 🛡️ [**04. LFD & Security Mechanisms**](docs/04-lfd-and-security.md) — Login Failure Daemon, regex signatures, sliding windows, kernel timeouts, permanent ban escalation, and DoS mitigations.
 - 🔍 [**05. Auditing & Test Lab**](docs/05-auditing-and-testing.md) — Socket inspection (`fwbull audit`) and running the isolated Docker Test Lab.
-- 🌐 [**Firewall Ecosystem Reference**](docs/references/firewall-ecosystem.md) — Global firewall landscape (NGFW, open source, CSF, Linux packet filters) and the architectural positioning of `fwbull`.
+- 🏛️ [**Firewall Ecosystem Reference**](docs/references/firewall-ecosystem.md) — Global firewall landscape (NGFW, open source, CSF, Linux packet filters) and the architectural positioning of `fwbull`.
 
 
 ---

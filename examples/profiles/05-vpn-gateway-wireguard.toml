@@ -1,0 +1,82 @@
+# ==============================================================================
+# 🔒 fwbull Production Profile: VPN Concentrator & Gateway (WireGuard / OpenVPN)
+# ==============================================================================
+# Recommended for: WireGuard gateways, OpenVPN servers, IPsec/IKEv2 concentrators,
+#                  and site-to-site SD-WAN edge routers.
+#
+# Key Features:
+# - WireGuard default port (51820 UDP), OpenVPN (1194 UDP), IPsec/IKEv2 (500, 4500 UDP).
+# - High-throughput Netfilter settings with minimal connection tracking overhead.
+# - ICMP echo response enabled for MTU path discovery and latency monitoring.
+# - DynDNS support for dynamic IP endpoint resolution.
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-vpn-drop: "
+
+[ports]
+# Inbound TCP: SSH Management (22), OpenVPN TCP Fallback (443), Admin API (8088), Metrics (9100)
+tcp_in = [22, 443, 8088, 9100]
+tcp_out = [22, 53, 80, 443, 1194]
+# Inbound UDP: WireGuard (51820), OpenVPN (1194), IPsec IKE/NAT-T (500, 4500)
+udp_in = [500, 1194, 4500, 51820]
+udp_out = [53, 123, 500, 1194, 4500, 51820]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = true
+drop_invalid_packets = false # VPN tunneled encapsulation may generate asymmetric states
+tcp_syncookies = true
+syn_backlog = 8192
+protect_ip_spoofing = false # WireGuard handles Cryptokey Routing and inner IP checks
+strict_reverse_path_filtering = false
+
+[lists]
+allow_ips = [
+    # "10.8.0.0/24",  # OpenVPN Client Subnet
+    # "10.10.0.0/24", # WireGuard Client Subnet
+]
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+    "::1/128",
+]
+
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 3
+failure_window_secs = 300
+temp_ban_secs = 7200
+perm_block_enabled = true
+perm_block_threshold = 3
+
+[portscan]
+enabled = true
+max_scans = 2
+scan_window_secs = 60
+temp_ban_secs = 7200
+perm_block_enabled = false
+log_prefix = "fwbull-vpn-scan: "
+
+[synflood]
+enabled = true
+rate_per_second = 200
+burst_limit = 400
+
+[dyndns]
+enabled = true
+hosts = [
+    # "office-vpn.yourcompany.com",
+    # "backup-site.yourcompany.com",
+]
+interval_secs = 60
+
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"

@@ -1,18 +1,36 @@
 use crate::events::bus::EventBus;
 use crate::events::SecurityEvent;
-use crate::firewall::backend::NftablesBackend;
+use crate::firewall::backend::{FirewallBackend, NftablesBackend};
 use crate::firewall::ipset::{IpSetManager, SetKind};
+use crate::metrics::MetricsRegistry;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tracing::{error, info, warn};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ControlCommand {
+    GetStatus,
+    ListBans,
+    AddBan {
+        ip: IpAddr,
+        #[serde(default)]
+        permanent: bool,
+        #[serde(default)]
+        duration_secs: Option<u64>,
+        #[serde(default = "default_ban_reason")]
+        reason: String,
+    },
+    RemoveBan {
+        ip: IpAddr,
+    },
+    Reload,
     TempBan {
         ip: IpAddr,
         #[serde(default = "default_temp_ban_secs")]
@@ -33,11 +51,35 @@ fn default_temp_ban_secs() -> u64 {
     3600
 }
 
-#[derive(Debug, Serialize)]
+fn default_ban_reason() -> String {
+    "IPC ban".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BanInfo {
+    pub ip: String,
+    pub permanent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<u64>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemStatusInfo {
+    pub version: String,
+    pub uptime_seconds: u64,
+    pub rules_count: u64,
+    pub threat_feed_ips_count: u64,
+    pub total_bans_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlResponse {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -47,6 +89,16 @@ impl ControlResponse {
         Self {
             status: "ok".to_string(),
             message: Some(msg.into()),
+            data: None,
+            error: None,
+        }
+    }
+
+    pub fn data(data: serde_json::Value) -> Self {
+        Self {
+            status: "ok".to_string(),
+            message: None,
+            data: Some(data),
             error: None,
         }
     }
@@ -55,6 +107,7 @@ impl ControlResponse {
         Self {
             status: "error".to_string(),
             message: None,
+            data: None,
             error: Some(err.into()),
         }
     }
@@ -67,6 +120,8 @@ pub struct IpcServer {
     backend: NftablesBackend,
     table_name: String,
     deny_file: Option<PathBuf>,
+    metrics: Option<Arc<MetricsRegistry>>,
+    start_time: Instant,
 }
 
 impl IpcServer {
@@ -77,6 +132,7 @@ impl IpcServer {
         backend: NftablesBackend,
         table_name: String,
         deny_file: Option<PathBuf>,
+        metrics: Option<Arc<MetricsRegistry>>,
     ) -> Self {
         Self {
             events_sock_path,
@@ -85,6 +141,8 @@ impl IpcServer {
             backend,
             table_name,
             deny_file,
+            metrics,
+            start_time: Instant::now(),
         }
     }
 
@@ -206,6 +264,172 @@ impl IpcServer {
     async fn execute_control_command(&self, cmd: ControlCommand) -> ControlResponse {
         match cmd {
             ControlCommand::Ping => ControlResponse::ok("pong"),
+
+            ControlCommand::GetStatus => {
+                let uptime_seconds = self.start_time.elapsed().as_secs();
+                let rules_count = self
+                    .metrics
+                    .as_ref()
+                    .map(|m| m.rules_count.load(Ordering::Relaxed))
+                    .unwrap_or(0);
+                let threat_feed_ips_count = self
+                    .metrics
+                    .as_ref()
+                    .map(|m| m.threat_feed_ips_count.load(Ordering::Relaxed))
+                    .unwrap_or(0);
+
+                let temp_bans = self
+                    .backend
+                    .list_set("inet", &self.table_name, "temp_deny_ipv4")
+                    .await
+                    .unwrap_or_default();
+                let perm_bans = self
+                    .backend
+                    .list_set("inet", &self.table_name, "deny_ipv4")
+                    .await
+                    .unwrap_or_default();
+                let total_bans_count = temp_bans.len() + perm_bans.len();
+
+                let status_info = SystemStatusInfo {
+                    version: env!("CARGO_PKG_VERSION").to_string(),
+                    uptime_seconds,
+                    rules_count,
+                    threat_feed_ips_count,
+                    total_bans_count,
+                };
+
+                match serde_json::to_value(&status_info) {
+                    Ok(val) => ControlResponse::data(val),
+                    Err(e) => ControlResponse::err(format!("Failed to serialize status: {}", e)),
+                }
+            }
+
+            ControlCommand::ListBans => {
+                let temp_bans = self
+                    .backend
+                    .list_set("inet", &self.table_name, "temp_deny_ipv4")
+                    .await
+                    .unwrap_or_default();
+                let perm_bans = self
+                    .backend
+                    .list_set("inet", &self.table_name, "deny_ipv4")
+                    .await
+                    .unwrap_or_default();
+
+                let mut list = Vec::new();
+                for ip in perm_bans {
+                    list.push(BanInfo {
+                        ip,
+                        permanent: true,
+                        duration_secs: None,
+                        reason: "Permanent ban".to_string(),
+                    });
+                }
+                for ip in temp_bans {
+                    list.push(BanInfo {
+                        ip,
+                        permanent: false,
+                        duration_secs: Some(3600),
+                        reason: "Temporary ban".to_string(),
+                    });
+                }
+
+                match serde_json::to_value(&list) {
+                    Ok(val) => ControlResponse::data(val),
+                    Err(e) => ControlResponse::err(format!("Failed to serialize bans list: {}", e)),
+                }
+            }
+
+            ControlCommand::AddBan {
+                ip,
+                permanent,
+                duration_secs,
+                reason,
+            } => {
+                let ip_str = ip.to_string();
+                if permanent || duration_secs.is_none() {
+                    let _ = IpSetManager::remove_ip(
+                        &self.backend,
+                        &self.table_name,
+                        &ip_str,
+                        SetKind::TempDeny,
+                        None,
+                    )
+                    .await;
+                    match IpSetManager::add_ip(
+                        &self.backend,
+                        &self.table_name,
+                        &ip_str,
+                        SetKind::Deny,
+                        None,
+                        Some(&reason),
+                        self.deny_file.as_deref(),
+                    )
+                    .await
+                    {
+                        Ok(_) => {
+                            let event = SecurityEvent::permanent_ban(ip, "ipc_control", 1, &reason);
+                            self.event_bus.publish(event);
+                            ControlResponse::ok(format!("Permanently banned {}", ip))
+                        }
+                        Err(e) => ControlResponse::err(format!("Failed to apply permanent ban: {}", e)),
+                    }
+                } else {
+                    let secs = duration_secs.unwrap_or(3600);
+                    match IpSetManager::add_ip(
+                        &self.backend,
+                        &self.table_name,
+                        &ip_str,
+                        SetKind::TempDeny,
+                        Some(secs),
+                        Some(&reason),
+                        None,
+                    )
+                    .await
+                    {
+                        Ok(_) => {
+                            let event = SecurityEvent::temp_ban(ip, "ipc_control", secs, &reason);
+                            self.event_bus.publish(event);
+                            ControlResponse::ok(format!("Temporarily banned {} for {}s", ip, secs))
+                        }
+                        Err(e) => ControlResponse::err(format!("Failed to apply temp ban: {}", e)),
+                    }
+                }
+            }
+
+            ControlCommand::RemoveBan { ip } => {
+                let ip_str = ip.to_string();
+                let _ = IpSetManager::remove_ip(
+                    &self.backend,
+                    &self.table_name,
+                    &ip_str,
+                    SetKind::TempDeny,
+                    None,
+                )
+                .await;
+                let res = IpSetManager::remove_ip(
+                    &self.backend,
+                    &self.table_name,
+                    &ip_str,
+                    SetKind::Deny,
+                    self.deny_file.as_deref(),
+                )
+                .await;
+                match res {
+                    Ok(_) => {
+                        let event = SecurityEvent::unban(ip, "IPC unban request");
+                        self.event_bus.publish(event);
+                        ControlResponse::ok(format!("Unbanned {}", ip))
+                    }
+                    Err(e) => ControlResponse::err(format!("Failed to remove ban: {}", e)),
+                }
+            }
+
+            ControlCommand::Reload => {
+                info!("Daemon received reload command via IPC control socket");
+                ControlResponse::ok("Reload signal acknowledged")
+            }
+
             ControlCommand::TempBan { ip, seconds, comment } => {
                 let ip_str = ip.to_string();
                 let comment_ref = comment.as_deref().unwrap_or("IPC dynamic temp ban");
@@ -228,10 +452,18 @@ impl IpcServer {
                     Err(e) => ControlResponse::err(format!("Failed to apply temp ban: {}", e)),
                 }
             }
+
             ControlCommand::PermanentBan { ip, comment } => {
                 let ip_str = ip.to_string();
                 let comment_ref = comment.as_deref().unwrap_or("IPC dynamic permanent ban");
-                let _ = IpSetManager::remove_ip(&self.backend, &self.table_name, &ip_str, SetKind::TempDeny, None).await;
+                let _ = IpSetManager::remove_ip(
+                    &self.backend,
+                    &self.table_name,
+                    &ip_str,
+                    SetKind::TempDeny,
+                    None,
+                )
+                .await;
                 match IpSetManager::add_ip(
                     &self.backend,
                     &self.table_name,
@@ -251,9 +483,17 @@ impl IpcServer {
                     Err(e) => ControlResponse::err(format!("Failed to apply permanent ban: {}", e)),
                 }
             }
+
             ControlCommand::Unban { ip } => {
                 let ip_str = ip.to_string();
-                let _ = IpSetManager::remove_ip(&self.backend, &self.table_name, &ip_str, SetKind::TempDeny, None).await;
+                let _ = IpSetManager::remove_ip(
+                    &self.backend,
+                    &self.table_name,
+                    &ip_str,
+                    SetKind::TempDeny,
+                    None,
+                )
+                .await;
                 let res = IpSetManager::remove_ip(
                     &self.backend,
                     &self.table_name,
@@ -271,6 +511,40 @@ impl IpcServer {
                     Err(e) => ControlResponse::err(format!("Failed to remove ban: {}", e)),
                 }
             }
+        }
+    }
+}
+
+/// Client helper for interacting with the fwbull daemon control socket
+#[derive(Debug, Clone)]
+pub struct IpcClient {
+    socket_path: PathBuf,
+}
+
+impl IpcClient {
+    pub fn new(socket_path: impl Into<PathBuf>) -> Self {
+        Self {
+            socket_path: socket_path.into(),
+        }
+    }
+
+    pub fn socket_path(&self) -> &Path {
+        &self.socket_path
+    }
+
+    pub async fn send_command(&self, cmd: &ControlCommand) -> Result<ControlResponse, anyhow::Error> {
+        let mut stream = UnixStream::connect(&self.socket_path).await?;
+        let mut line = serde_json::to_string(cmd)?;
+        line.push('\n');
+        stream.write_all(line.as_bytes()).await?;
+
+        let (reader, _) = stream.into_split();
+        let mut lines = BufReader::new(reader).lines();
+        if let Some(resp_line) = lines.next_line().await? {
+            let resp: ControlResponse = serde_json::from_str(&resp_line)?;
+            Ok(resp)
+        } else {
+            anyhow::bail!("No response received from fwbull control socket");
         }
     }
 }

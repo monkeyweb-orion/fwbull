@@ -6,7 +6,7 @@ log_dropped_packets = true
 log_prefix = "fwbull-drop: "
 
 [ports]
-# Allow port 22 (SSH), 80 (HTTP), 8088 (Admin API), 8888 (Messenger), 9100 (Prometheus). Port 8080 is intentionally NOT listed (blocked).
+# Allow port 22 (SSH), 80 (HTTP), 8088 (Admin API), 8888 (Messenger), 9100 (Prometheus). Port 8080 is intentionally NOT listed (blocked for knock/drop tests).
 tcp_in = [22, 80, 8088, 8888, 9100]
 tcp_out = [22, 53, 80, 443]
 udp_in = [53]

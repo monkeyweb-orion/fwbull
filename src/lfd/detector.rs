@@ -73,6 +73,13 @@ impl AuthLogDetector {
                     .expect("Valid regex"),
                 ports: vec![80, 443],
             },
+            // Reverse Proxy with X-Forwarded-For / X-Real-IP (Traefik, Nginx, Ingress)
+            AuthRule {
+                service: "proxy".to_string(),
+                regex: Regex::new(r#"(?:X-Forwarded-For|X-Real-IP):\s*["']?(?P<ip>[0-9a-fA-F\.\:]+)["']?.*(?:401|403|404)"#)
+                    .expect("Valid regex"),
+                ports: vec![80, 443],
+            },
         ];
 
         Self { rules }
@@ -105,16 +112,31 @@ impl AuthLogDetector {
     }
 
     /// Process a single log line. Returns an `AuthFailureEvent` if a failure pattern is detected.
+    /// Handles standard syslog/plain text lines as well as Docker JSON formatted log records.
     pub fn detect(&self, line: &str) -> Option<AuthFailureEvent> {
+        let line_to_check: std::borrow::Cow<str> = if line.starts_with('{') && line.contains(r#""log""#) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                if let Some(log_str) = v.get("log").and_then(|l| l.as_str()) {
+                    std::borrow::Cow::Owned(log_str.to_string())
+                } else {
+                    std::borrow::Cow::Borrowed(line)
+                }
+            } else {
+                std::borrow::Cow::Borrowed(line)
+            }
+        } else {
+            std::borrow::Cow::Borrowed(line)
+        };
+
         for rule in &self.rules {
-            if let Some(caps) = rule.regex.captures(line) {
+            if let Some(caps) = rule.regex.captures(&line_to_check) {
                 if let Some(ip_match) = caps.name("ip") {
                     if let Ok(ip) = IpAddr::from_str(ip_match.as_str()) {
                         return Some(AuthFailureEvent {
                             service: rule.service.clone(),
                             ip,
                             ports: rule.ports.clone(),
-                            reason: line.trim().to_string(),
+                            reason: line_to_check.trim().to_string(),
                         });
                     }
                 }
@@ -198,4 +220,23 @@ mod tests {
         assert_eq!(event.ip, IpAddr::from_str("203.0.113.55").unwrap());
         assert_eq!(event.ports, vec![21]);
     }
+
+    #[test]
+    fn test_docker_json_log_detection() {
+        let detector = AuthLogDetector::new();
+        let docker_json_log = r#"{"log":"Sep 10 20:15:32 server sshd[12345]: Failed password for root from 198.51.100.42 port 54321 ssh2\n","stream":"stdout","time":"2026-09-10T20:15:32.123456789Z"}"#;
+        let event = detector.detect(docker_json_log).unwrap();
+        assert_eq!(event.service, "sshd");
+        assert_eq!(event.ip, IpAddr::from_str("198.51.100.42").unwrap());
+    }
+
+    #[test]
+    fn test_proxy_header_detection() {
+        let detector = AuthLogDetector::new();
+        let proxy_log = r#"traefik: X-Forwarded-For: "198.51.100.99" - GET /admin 403"#;
+        let event = detector.detect(proxy_log).unwrap();
+        assert_eq!(event.service, "proxy");
+        assert_eq!(event.ip, IpAddr::from_str("198.51.100.99").unwrap());
+    }
 }
+

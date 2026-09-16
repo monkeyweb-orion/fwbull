@@ -1,0 +1,106 @@
+# ==============================================================================
+# 🎮 fwbull Production Profile: Game Server & High-Throughput DDoS Shield
+# ==============================================================================
+# Recommended for: Dedicated game servers (Minecraft 25565, Counter-Strike 27015,
+#                  FiveM 30120, Rust 28015, Valheim 2456) and UDP streaming hosts.
+#
+# Key Features:
+# - High-frequency UDP packet tolerance with per-port burst protections.
+# - Aggressive SYN flood and connection rate limits (`portflood`).
+# - Connection tracking table optimizations to prevent buffer exhaustion.
+# - Rapid portscan isolation to mitigate automated reconnaissance before attacks.
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = false # Disable drop logging to prevent disk I/O bottlenecks during attacks
+log_prefix = "fwbull-game-drop: "
+
+[ports]
+# Game Ports: Minecraft (25565 TCP/UDP), Source/CS2 (27015 TCP/UDP), FiveM (30120 TCP/UDP), Rust (28015 UDP), SSH (22)
+tcp_in = [22, 25565, 27015, 30120, 9100]
+tcp_out = [22, 53, 80, 443]
+udp_in = [25565, 27015, 28015, 30120]
+udp_out = [53, 123, 25565, 27015, 28015, 30120]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = true
+drop_invalid_packets = true
+tcp_syncookies = true
+syn_backlog = 16384
+protect_ip_spoofing = true
+
+[lists]
+allow_ips = []
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+    "::1/128",
+]
+
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 5
+failure_window_secs = 300
+temp_ban_secs = 3600
+perm_block_enabled = true
+perm_block_threshold = 3
+
+[portscan]
+enabled = true
+max_scans = 5
+scan_window_secs = 30
+temp_ban_secs = 3600
+perm_block_enabled = false
+log_prefix = "fwbull-game-scan: "
+
+[synflood]
+enabled = true
+rate_per_second = 500
+burst_limit = 1000
+
+[connlimit]
+enabled = true
+
+[[connlimit.rules]]
+port = 25565
+protocol = "tcp"
+max_connections = 50
+
+[[connlimit.rules]]
+port = 22
+protocol = "tcp"
+max_connections = 3
+
+[portflood]
+enabled = true
+
+# Protect Minecraft Query / Handshake flood
+[[portflood.rules]]
+port = 25565
+protocol = "tcp"
+max_hits = 30
+window_secs = 5
+
+# Protect Source Engine / Steam UDP Query flood
+[[portflood.rules]]
+port = 27015
+protocol = "udp"
+max_hits = 100
+window_secs = 2
+
+# Protect FiveM Server Port
+[[portflood.rules]]
+port = 30120
+protocol = "udp"
+max_hits = 100
+window_secs = 2
+
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"

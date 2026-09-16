@@ -1,0 +1,88 @@
+# ==============================================================================
+# 🌐 fwbull Production Profile: Authoritative DNS Server (BIND9 / PowerDNS)
+# ==============================================================================
+# Recommended for: BIND9, PowerDNS, Knot DNS, NSD, and Unbound nameservers.
+#
+# Key Features:
+# - High-throughput DNS resolution on Port 53 (TCP & UDP) with anti-amplification limits.
+# - Selective zone transfer whitelisting for secondary/slave nameserver peers.
+# - ICMP echo enabled for global DNS propagation and resolver latency checks.
+# - DoS rate limits targeting UDP reflection amplification storms.
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-dns-drop: "
+
+[ports]
+# Inbound: Port 53 (TCP for DNSSEC & large responses, UDP for queries), SSH (22), Admin API (8088), Metrics (9100)
+tcp_in = [22, 53, 8088, 9100]
+tcp_out = [22, 53, 80, 443]
+udp_in = [53, 123]
+udp_out = [53, 123]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = true
+drop_invalid_packets = true
+tcp_syncookies = true
+syn_backlog = 8192
+protect_ip_spoofing = true
+
+[lists]
+allow_ips = [
+    # "198.51.100.53/32", # Secondary Slave Nameserver NS2
+    # "203.0.113.53/32",  # Secondary Slave Nameserver NS3
+]
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+    "::1/128",
+]
+
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 3
+failure_window_secs = 300
+temp_ban_secs = 7200
+perm_block_enabled = true
+perm_block_threshold = 3
+
+[portscan]
+enabled = true
+max_scans = 3
+scan_window_secs = 60
+temp_ban_secs = 7200
+perm_block_enabled = false
+log_prefix = "fwbull-dns-scan: "
+
+[synflood]
+enabled = true
+rate_per_second = 300
+burst_limit = 600
+
+[portflood]
+enabled = true
+
+# Rate limit single-source UDP query bursts to prevent reflector participation
+[[portflood.rules]]
+port = 53
+protocol = "udp"
+max_hits = 150
+window_secs = 2
+
+# Rate limit TCP DNS connection attempts
+[[portflood.rules]]
+port = 53
+protocol = "tcp"
+max_hits = 30
+window_secs = 5
+
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"

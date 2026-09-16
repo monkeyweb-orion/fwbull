@@ -1,0 +1,135 @@
+# ==============================================================================
+# FWBULL PRODUCTION PROFILE: 09-dedicated-mail-server.toml
+#
+# ROLE: Dedicated Corporate & ISP Mail Server (Postfix, Dovecot, Rspamd/Amavis)
+# OBJECTIVE:
+#   - Protect critical email infrastructure from dictionary attacks, spam bots,
+#     and SMTP/IMAP flood exhaustion.
+#   - Enforce rate limits on unauthenticated port 25 connections.
+#   - Protect secure submission (587, 465) and mailbox access (993, 995).
+#   - Rapid mitigation of SASL / Dovecot brute-force authentication attempts.
+# ==============================================================================
+
+[general]
+mode = "production"
+log_level = "info"
+ruleset_backup_path = "/var/backups/fwbull/ruleset_backup.json"
+state_file = "/var/lib/fwbull/state.json"
+
+[nftables]
+table_name = "fwbull"
+input_chain = "FWBULL_INPUT"
+output_chain = "FWBULL_OUTPUT"
+forward_chain = "FWBULL_FORWARD"
+dry_run = false
+manage_base_chains = true
+default_input_policy = "drop"
+default_output_policy = "accept"
+default_forward_policy = "drop"
+
+[network]
+# Standard Mail Services & Secure Submission
+tcp_in = [
+    22,    # SSH Administration
+    25,    # SMTP (MTA to MTA routing)
+    80,    # HTTP (Let's Encrypt ACME & Webmail SSL renewal)
+    443,   # HTTPS (Webmail - Roundcube/SnappyMail/SOGo)
+    465,   # SMTPS (Implicit TLS Submission)
+    587,   # Submission (STARTTLS)
+    993,   # IMAPS (Encrypted IMAP)
+    995    # POP3S (Encrypted POP3)
+]
+tcp_out = [
+    25,    # Outbound SMTP Delivery to destination MXs
+    53,    # DNS queries (TCP fallback for large DKIM/DNSSEC TXT records)
+    80,    # HTTP (CRL/OCSP revocation checks)
+    443,   # HTTPS (RBL / URIBL / SpamAssassin / ClamAV updates)
+    123    # NTP Time Sync
+]
+udp_in = []
+udp_out = [
+    53,    # DNS queries for MX, SPF, DKIM, DMARC, PTR and DNSBL queries
+    123    # NTP Time Sync
+]
+
+# Strict ICMP handling (allow PMTU discovery and ping)
+icmp_in = ["echo-request", "destination-unreachable", "time-exceeded", "parameter-problem"]
+icmp_out = ["echo-request", "destination-unreachable", "time-exceeded", "parameter-problem"]
+
+# Whitelist internal relay hosts, monitoring agents, and corporate mail gateways
+trusted_cidrs = [
+    "127.0.0.1/32",
+    "::1/128",
+    "10.0.0.0/8",       # Internal corporate network
+    "192.168.1.0/24"    # Local management subnet
+]
+
+[dos_protection]
+enabled = true
+# Protect against SYN-floods targeting SMTP/IMAP
+syn_flood_rate = "200/second"
+syn_flood_burst = 300
+
+# Aggressive port scan detection (mail servers are frequently scanned for open relays)
+port_scan_detection = true
+port_scan_threshold = 8
+port_scan_window_secs = 30
+
+# Rate limit inbound unauthenticated SMTP (port 25) connections to combat spam floods
+port_flood_limits = [
+    "25:tcp:30/minute:10",    # Max 30 new SMTP connections/min per remote IP (burst 10)
+    "587:tcp:60/minute:20",   # Max 60 client submissions/min per IP (burst 20)
+    "993:tcp:60/minute:20"    # Max 60 IMAPS handshakes/min per IP (burst 20)
+]
+
+# Limit concurrent IMAP sessions per client IP (prevent runaway webmail/Thunderbird syncs)
+connlimit_per_ip = [
+    "25:tcp:10",   # Max 10 concurrent SMTP connections per peer
+    "993:tcp:30"   # Max 30 concurrent IMAP connections per peer
+]
+
+[lfd]
+enabled = true
+poll_interval_secs = 2
+history_cleanup_interval_secs = 3600
+temp_ban_duration_secs = 7200    # 2-hour temporary ban for failed mail logins
+max_failed_attempts = 5          # 5 authentication failures = ban
+auto_unban = true
+
+# Comprehensive log watching for mail servers (Postfix, Dovecot, SASL, Spam bots)
+watched_logs = [
+    "/var/log/mail.log",
+    "/var/log/maillog",
+    "/var/log/auth.log",
+    "/var/log/syslog",
+    "/var/log/rspamd/rspamd.log"
+]
+
+custom_rules = [
+    # Postfix SASL Authentication Failure
+    { name = "Postfix SASL Brute Force", regex = "warning: [-._a-zA-Z0-9]+(?:\\[(?P<ip>[0-9a-fA-F:.]+)\\])?: SASL (?:LOGIN|PLAIN|(?:CRAM|DIGEST)-MD5) authentication failed", trigger_count = 3, ban_seconds = 7200 },
+    # Postfix Pre-greet / Early Talker Spam Bot
+    { name = "Postfix Early Talker Spam Bot", regex = "PREGREET [0-9]+ after [0-9.]+ from \\[(?P<ip>[0-9a-fA-F:.]+)\\]", trigger_count = 1, ban_seconds = 86400 },
+    # Dovecot IMAP/POP3 Authentication Failure
+    { name = "Dovecot Login Failure", regex = "(?:pop3|imap)-login: Disconnected: Inactivity \\(auth failed, [0-9]+ attempts in [0-9]+ secs\\): .* rip=(?P<ip>[0-9a-fA-F:.]+),", trigger_count = 3, ban_seconds = 7200 },
+    # Dovecot Auth Password Mismatch
+    { name = "Dovecot Auth Password Mismatch", regex = "auth: (?:passwd|pam|ldap|sql)\\([-._a-zA-Z0-9]+,(?P<ip>[0-9a-fA-F:.]+)\\): unknown user|password mismatch", trigger_count = 4, ban_seconds = 7200 },
+    # Postfix Non-existent Recipient Dictionary Attack
+    { name = "Postfix Dictionary Attack", regex = "NOQUEUE: reject: RCPT from [-._a-zA-Z0-9]+\\[(?P<ip>[0-9a-fA-F:.]+)\\]: 550 5.1.1 <[-._a-zA-Z0-9@]+>: Recipient address rejected: User unknown", trigger_count = 10, ban_seconds = 14400 },
+    # Rspamd High Spam Score / Exploit Probe
+    { name = "Rspamd High Threat Score", regex = "rspamd_task_write_log: <[-._a-zA-Z0-9]+>; [^;]+; \\((?P<ip>[0-9a-fA-F:.]+)\\) [^;]+; action: reject; score=[0-9.]+", trigger_count = 5, ban_seconds = 86400 }
+]
+
+[threat_intelligence]
+enabled = true
+update_interval_hours = 6
+feeds = [
+    { name = "Spamhaus DROP", url = "https://www.spamhaus.org/drop/drop.txt", confidence_threshold = 95 },
+    { name = "Spamhaus EDROP", url = "https://www.spamhaus.org/drop/edrop.txt", confidence_threshold = 95 },
+    { name = "FireHOL Level 1", url = "https://iplists.firehol.org/files/firehol_level1.netset", confidence_threshold = 90 }
+]
+
+[messenger]
+enabled = false
+providers = ["slack", "telegram"]
+notify_on = ["ban", "unban", "permanent_ban", "dos_alert"]

@@ -66,6 +66,10 @@ pub struct FwConfig {
     pub cloudflare: CloudflareConfig,
     #[serde(default)]
     pub api: AdminApiConfig,
+    #[serde(default)]
+    pub containers: ContainerConfig,
+    #[serde(default, alias = "cluster_preset")]
+    pub cluster_profile: ClusterProfileConfig,
 }
 
 impl Default for FwConfig {
@@ -93,6 +97,8 @@ impl Default for FwConfig {
             threat_intel: ThreatIntelConfig::default(),
             cloudflare: CloudflareConfig::default(),
             api: AdminApiConfig::default(),
+            containers: ContainerConfig::default(),
+            cluster_profile: ClusterProfileConfig::default(),
         }
     }
 }
@@ -282,24 +288,52 @@ impl Default for ListsConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfdBackend {
+    #[default]
+    Auto,
+    Journald,
+    File,
+}
+
+fn default_journal_units() -> Vec<String> {
+    vec![
+        "ssh".to_string(),
+        "sshd".to_string(),
+        "dropbear".to_string(),
+        "dovecot".to_string(),
+        "postfix".to_string(),
+    ]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LfdConfig {
-    /// Enable LFD (Login Failure Daemon)
+    /// Enable Login Failure Daemon (LFD)
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Custom log path to monitor. If None, auto-detects /var/log/auth.log or /var/log/secure
+    /// Log capture backend: "auto" (default), "journald", or "file"
+    #[serde(default)]
+    pub backend: LfdBackend,
+
+    /// Primary authentication log file path (optional, used when backend is "file" or auto-detected)
+    #[serde(default)]
     pub log_path: Option<PathBuf>,
 
-    /// Maximum failed attempts before triggering temporary ban
+    /// Systemd journal units to monitor when using journald backend
+    #[serde(default = "default_journal_units")]
+    pub journal_units: Vec<String>,
+
+    /// Maximum failed logins before temporary ban (default: 5)
     #[serde(default = "default_max_failures")]
     pub max_failures: usize,
 
-    /// Sliding time window in seconds to count failures (default: 300s = 5m)
+    /// Sliding time window in seconds for counting failures (default: 300s = 5m)
     #[serde(default = "default_failure_window_secs")]
     pub failure_window_secs: u64,
 
-    /// Duration of temporary ban in seconds (default: 3600s = 1 hour)
+    /// Duration of temporary ban in seconds (default: 3600s = 1h)
     #[serde(default = "default_temp_ban_secs")]
     pub temp_ban_secs: u64,
 
@@ -358,7 +392,9 @@ impl Default for LfdConfig {
     fn default() -> Self {
         Self {
             enabled: default_true(),
+            backend: LfdBackend::default(),
             log_path: None,
+            journal_units: default_journal_units(),
             selective_ban: default_false(),
             max_failures: default_max_failures(),
             failure_window_secs: default_failure_window_secs(),
@@ -374,6 +410,28 @@ impl Default for LfdConfig {
 impl LfdConfig {
     pub fn failure_window(&self) -> Duration {
         Duration::from_secs(self.failure_window_secs)
+    }
+
+    /// Determines whether to use systemd-journald based on configuration and host environment
+    pub fn should_use_journald(&self) -> bool {
+        match self.backend {
+            LfdBackend::Journald => true,
+            LfdBackend::File => false,
+            LfdBackend::Auto => {
+                // If explicit log_path is configured and exists, prefer file
+                if let Some(ref p) = self.log_path {
+                    if p.exists() {
+                        return false;
+                    }
+                }
+                // If standard syslog files exist, use file
+                if Path::new("/var/log/auth.log").exists() || Path::new("/var/log/secure").exists() {
+                    return false;
+                }
+                // If systemd journal runtime exists or journalctl is available, use journald
+                Path::new("/run/systemd/journal").exists() || Path::new("/var/log/journal").exists()
+            }
+        }
     }
 
     pub fn resolved_log_path(&self) -> Option<PathBuf> {
@@ -1361,6 +1419,131 @@ impl Default for AdminApiConfig {
     }
 }
 
+/// Container runtime and networking configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContainerConfig {
+    /// Enable container networking awareness in forward chain
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Support Docker interfaces (docker0, br-*)
+    #[serde(default = "default_true")]
+    pub docker_support: bool,
+
+    /// Support Kubernetes / CNI interfaces (cni0, flannel.*, cali*, tun*)
+    #[serde(default = "default_true")]
+    pub k8s_support: bool,
+
+    /// Custom network interface names/patterns (e.g. "tailscale*", "wg0")
+    #[serde(default)]
+    pub custom_interfaces: Vec<String>,
+
+    /// Filter forwarded traffic using fwbull ban sets (eliminates Docker bypass)
+    #[serde(default = "default_true")]
+    pub filter_forward: bool,
+}
+
+impl Default for ContainerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            docker_support: true,
+            k8s_support: true,
+            custom_interfaces: Vec::new(),
+            filter_forward: true,
+        }
+    }
+}
+
+impl ContainerConfig {
+    pub fn all_interfaces(&self) -> Vec<String> {
+        let mut ifaces = Vec::new();
+        if self.docker_support {
+            ifaces.push("docker0".to_string());
+            ifaces.push("br-*".to_string());
+        }
+        if self.k8s_support {
+            ifaces.push("cni0".to_string());
+            ifaces.push("flannel.*".to_string());
+            ifaces.push("cali*".to_string());
+            ifaces.push("tun*".to_string());
+        }
+        for custom in &self.custom_interfaces {
+            if !ifaces.contains(custom) {
+                ifaces.push(custom.clone());
+            }
+        }
+        ifaces
+    }
+}
+
+/// Cluster and orchestrator network presets
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClusterPreset {
+    DockerSwarm,
+    K3s,
+    K8sControlPlane,
+    K8sWorker,
+}
+
+impl ClusterPreset {
+    /// Returns (tcp_ports, udp_ports, allow_esp_protocol)
+    pub fn ports(&self) -> (Vec<PortRange>, Vec<PortRange>, bool) {
+        match self {
+            ClusterPreset::DockerSwarm => (
+                vec![PortRange::single(2377), PortRange::single(7946)],
+                vec![PortRange::single(7946), PortRange::single(4789)],
+                true, // IP protocol 50 (ESP) for encrypted overlay
+            ),
+            ClusterPreset::K3s => (
+                vec![
+                    PortRange::single(6443),
+                    PortRange::single(10250),
+                    PortRange::range(2379, 2380).unwrap(),
+                ],
+                vec![PortRange::single(8472)],
+                false,
+            ),
+            ClusterPreset::K8sControlPlane => (
+                vec![
+                    PortRange::single(6443),
+                    PortRange::range(2379, 2380).unwrap(),
+                    PortRange::single(10250),
+                    PortRange::single(10259),
+                    PortRange::single(10257),
+                ],
+                vec![],
+                false,
+            ),
+            ClusterPreset::K8sWorker => (
+                vec![
+                    PortRange::single(10250),
+                    PortRange::range(30000, 32767).unwrap(),
+                ],
+                vec![],
+                false,
+            ),
+        }
+    }
+}
+
+/// Cluster profile configuration for restricting orchestrator ports to member nodes
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ClusterProfileConfig {
+    /// Enable cluster profile preset rules
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Selected cluster preset
+    #[serde(default)]
+    pub preset: Option<ClusterPreset>,
+
+    /// Authorized cluster member node IPs / CIDRs
+    #[serde(default)]
+    pub nodes: Vec<IpNet>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1648,5 +1831,67 @@ mod tests {
         assert_eq!(cfg.api.auth_token, "secure_admin_jwt_or_bearer_token");
         assert_eq!(cfg.api.allow_origins, vec!["https://panel.example.com"]);
     }
+
+    #[test]
+    fn test_containers_and_cluster_profile_config() {
+        let toml_str = r#"
+        [containers]
+        enabled = true
+        docker_support = true
+        k8s_support = true
+        custom_interfaces = ["tailscale*", "wg0"]
+        filter_forward = true
+
+        [cluster_profile]
+        enabled = true
+        preset = "docker-swarm"
+        nodes = ["10.0.0.1/32", "10.0.0.2/32"]
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.containers.enabled);
+        assert!(cfg.containers.docker_support);
+        assert!(cfg.containers.k8s_support);
+        assert_eq!(cfg.containers.custom_interfaces, vec!["tailscale*", "wg0"]);
+        assert!(cfg.containers.filter_forward);
+
+        let ifaces = cfg.containers.all_interfaces();
+        assert!(ifaces.contains(&"docker0".to_string()));
+        assert!(ifaces.contains(&"cni0".to_string()));
+        assert!(ifaces.contains(&"tailscale*".to_string()));
+
+        assert!(cfg.cluster_profile.enabled);
+        assert_eq!(cfg.cluster_profile.preset, Some(ClusterPreset::DockerSwarm));
+        assert_eq!(cfg.cluster_profile.nodes.len(), 2);
+
+        let (tcp, udp, esp) = ClusterPreset::DockerSwarm.ports();
+        assert!(tcp.contains(&PortRange::single(2377)));
+        assert!(udp.contains(&PortRange::single(4789)));
+        assert!(esp);
+
+        let (k3s_tcp, k3s_udp, k3s_esp) = ClusterPreset::K3s.ports();
+        assert!(k3s_tcp.contains(&PortRange::single(6443)));
+        assert!(k3s_udp.contains(&PortRange::single(8472)));
+        assert!(!k3s_esp);
+    }
+
+    #[test]
+    fn test_lfd_backend_config() {
+        let toml_str = r#"
+        [lfd]
+        backend = "journald"
+        journal_units = ["ssh", "sshd", "custom-auth"]
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert_eq!(cfg.lfd.backend, LfdBackend::Journald);
+        assert_eq!(cfg.lfd.journal_units, vec!["ssh", "sshd", "custom-auth"]);
+        assert!(cfg.lfd.should_use_journald());
+
+        let default_cfg = FwConfig::default();
+        assert_eq!(default_cfg.lfd.backend, LfdBackend::Auto);
+        assert!(default_cfg.lfd.journal_units.contains(&"sshd".to_string()));
+    }
 }
+
 

@@ -6,12 +6,12 @@ This guide covers system prerequisites, compilation from source, automated insta
 
 ## 📋 System Prerequisites
 
-Before installing `fwbull`, verify that your host system satisfies the following requirements:
+Before installing `fwbull`, verify that your host system satisfies the requirements. For the complete list of certified distributions, kernel requirements, and virtualization support, see the [**Linux & Platform Compatibility Matrix**](compatibility.md).
 
 1. **Linux Operating System**:
-   - Linux Kernel **5.4+** (recommended 6.x+) with `nftables` support enabled (`CONFIG_NF_TABLES`).
+   - Linux Kernel **4.18+** (recommended **5.4+** or **6.x+**) with `nftables` support enabled (`CONFIG_NF_TABLES`).
 2. **`nftables` Userland Utility**:
-   - The `nft` binary must be installed and accessible on `PATH`.
+   - The `nft` binary (v0.9.0+) must be installed and accessible on `PATH`.
 3. **Rust Toolchain (Build from source)**:
    - Rust **1.75+** with `cargo` and standard C build tools (`gcc`, `clang`, `make`).
 4. **Root / Sudo Access**:
@@ -25,9 +25,14 @@ sudo apt update
 sudo apt install -y nftables build-essential curl pkg-config libssl-dev
 ```
 
-#### RHEL / Rocky Linux / AlmaLinux / Fedora
+#### RHEL / Rocky Linux / AlmaLinux / Fedora / Amazon Linux 2023
 ```bash
 sudo dnf install -y nftables gcc gcc-c++ make curl openssl-devel
+```
+
+#### Alpine Linux
+```bash
+sudo apk add nftables build-base curl openssl-dev
 ```
 
 #### Arch Linux

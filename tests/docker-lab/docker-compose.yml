@@ -11,8 +11,11 @@ services:
     networks:
       fwbull-net:
         ipv4_address: 172.28.0.10
+    ports:
+      - "8088:8088"
     volumes:
       - ../../target/release/fwbull:/usr/local/sbin/fwbull:ro
+      - ../../target/release/fwbull-api:/usr/local/sbin/fwbull-api:ro
       - ./server-config.toml:/etc/fwbull/fwbull.toml:ro
       - ./notify_test.py:/etc/fwbull/plugins/notify_test.py:ro
       - ./geoip:/etc/fwbull/geoip:ro

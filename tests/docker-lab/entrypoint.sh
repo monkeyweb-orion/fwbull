@@ -25,7 +25,13 @@ echo "172.28.0.235/32 ; Test Malicious Threat Feed Subnet" > /var/www/html/threa
 mkdir -p /run/fwbull /etc/fwbull/plugins
 
 echo "[*] Server container initialized with SSH and Nginx."
-echo "[*] Starting fwbull daemon..."
+echo "[*] Starting fwbull daemon and fwbull-api gateway..."
+
+# Start fwbull-api gateway in background if available
+if [[ -f /usr/local/sbin/fwbull-api ]]; then
+    echo "[*] Launching fwbull-api standalone service..."
+    /usr/local/sbin/fwbull-api -c /etc/fwbull/fwbull.toml &
+fi
 
 # Start fwbull daemon
 if [[ -f /usr/local/sbin/fwbull ]]; then

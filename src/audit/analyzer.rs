@@ -21,6 +21,7 @@ pub struct AuditItem {
     pub bind_ip: String,
     pub pid: Option<u32>,
     pub process_name: Option<String>,
+    pub container_info: Option<String>,
     pub status: AuditStatus,
     pub note: String,
 }
@@ -73,6 +74,7 @@ impl AuditAnalyzer {
                 bind_ip: sock.ip.to_string(),
                 pid: sock.pid,
                 process_name: sock.process_name.clone(),
+                container_info: sock.container_info.clone(),
                 status,
                 note,
             });
@@ -89,6 +91,7 @@ impl AuditAnalyzer {
                         bind_ip: "-".to_string(),
                         pid: None,
                         process_name: None,
+                        container_info: None,
                         status: AuditStatus::UnusedAllow,
                         note: "Port open in tcp_in, but no active service is listening".to_string(),
                     });
@@ -106,6 +109,7 @@ impl AuditAnalyzer {
                         bind_ip: "-".to_string(),
                         pid: None,
                         process_name: None,
+                        container_info: None,
                         status: AuditStatus::UnusedAllow,
                         note: "Port open in udp_in, but no active service is listening".to_string(),
                     });
@@ -113,15 +117,29 @@ impl AuditAnalyzer {
             }
         }
 
+        // Sort items by protocol then port
+        items.sort_by(|a, b| {
+            let p_order = match (&a.proto, &b.proto) {
+                (SocketProto::Tcp, SocketProto::Udp) => std::cmp::Ordering::Less,
+                (SocketProto::Udp, SocketProto::Tcp) => std::cmp::Ordering::Greater,
+                _ => std::cmp::Ordering::Equal,
+            };
+            if p_order == std::cmp::Ordering::Equal {
+                a.port.cmp(&b.port)
+            } else {
+                p_order
+            }
+        });
+
         items
     }
 
-    fn is_port_in_list(port: u16, list: &[PortRange]) -> bool {
-        list.iter().any(|r| {
-            if r.is_single() {
-                r.start() == port
+    fn is_port_in_list(port: u16, port_ranges: &[PortRange]) -> bool {
+        port_ranges.iter().any(|range| {
+            if range.is_single() {
+                range.start() == port
             } else {
-                r.start() <= port && r.end() >= port
+                range.start() <= port && range.end() >= port
             }
         })
     }
@@ -129,14 +147,14 @@ impl AuditAnalyzer {
     /// Render formatted report for terminal output
     pub fn render_report(items: &[AuditItem]) -> String {
         let mut out = String::new();
-        out.push_str("========================================================================================================\n");
-        out.push_str("                                 fwbull Port & Process Audit Report                                     \n");
-        out.push_str("========================================================================================================\n");
+        out.push_str("========================================================================================================================\n");
+        out.push_str("                                         fwbull Port & Process Audit Report                                             \n");
+        out.push_str("========================================================================================================================\n");
         out.push_str(&format!(
-            "{:<6} {:<7} {:<18} {:<8} {:<18} {:<16} {}\n",
-            "PROTO", "PORT", "BIND IP", "PID", "PROCESS", "FIREWALL STATUS", "DIAGNOSIS"
+            "{:<6} {:<7} {:<18} {:<8} {:<32} {:<16} {}\n",
+            "PROTO", "PORT", "BIND IP", "PID", "PROCESS / CONTAINER", "FIREWALL STATUS", "DIAGNOSIS"
         ));
-        out.push_str("--------------------------------------------------------------------------------------------------------\n");
+        out.push_str("------------------------------------------------------------------------------------------------------------------------\n");
 
         let mut allowed_count = 0;
         let mut blocked_count = 0;
@@ -152,7 +170,12 @@ impl AuditAnalyzer {
                 .pid
                 .map(|p| p.to_string())
                 .unwrap_or_else(|| "-".to_string());
-            let proc_str = item.process_name.as_deref().unwrap_or("-");
+            let proc_str = match (&item.process_name, &item.container_info) {
+                (Some(p), Some(c)) => format!("{} -> {}", p, c),
+                (Some(p), None) => p.clone(),
+                (None, Some(c)) => format!("Container: {}", c),
+                (None, None) => "-".to_string(),
+            };
 
             let status_str = match item.status {
                 AuditStatus::Allowed => {
@@ -174,12 +197,12 @@ impl AuditAnalyzer {
             };
 
             out.push_str(&format!(
-                "{:<6} {:<7} {:<18} {:<8} {:<18} {:<16} {}\n",
+                "{:<6} {:<7} {:<18} {:<8} {:<32} {:<16} {}\n",
                 proto_str, item.port, item.bind_ip, pid_str, proc_str, status_str, item.note
             ));
         }
 
-        out.push_str("========================================================================================================\n");
+        out.push_str("========================================================================================================================\n");
         out.push_str(&format!(
             "Summary: {} allowed active, {} blocked exposed, {} local-only, {} open but unused.\n",
             allowed_count, blocked_count, local_count, unused_count
@@ -213,6 +236,7 @@ mod tests {
                 inode: 100,
                 pid: Some(123),
                 process_name: Some("sshd".to_string()),
+                container_info: None,
             },
             ListeningSocket {
                 proto: SocketProto::Tcp,
@@ -220,7 +244,8 @@ mod tests {
                 port: 8080,
                 inode: 101,
                 pid: Some(456),
-                process_name: Some("node".to_string()),
+                process_name: Some("docker-proxy".to_string()),
+                container_info: Some("web-app (nginx:alpine)".to_string()),
             },
             ListeningSocket {
                 proto: SocketProto::Tcp,
@@ -229,6 +254,7 @@ mod tests {
                 inode: 102,
                 pid: Some(789),
                 process_name: Some("mysqld".to_string()),
+                container_info: None,
             },
         ];
 
@@ -239,8 +265,12 @@ mod tests {
 
         let node_item = results.iter().find(|i| i.port == 8080).unwrap();
         assert_eq!(node_item.status, AuditStatus::Blocked);
+        assert_eq!(node_item.container_info.as_deref(), Some("web-app (nginx:alpine)"));
 
         let mysql_item = results.iter().find(|i| i.port == 3306).unwrap();
         assert_eq!(mysql_item.status, AuditStatus::LocalOnly);
+
+        let report = AuditAnalyzer::render_report(&results);
+        assert!(report.contains("docker-proxy -> web-app (nginx:alpine)"));
     }
 }

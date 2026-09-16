@@ -36,6 +36,27 @@ impl IgnoreList {
         Self { subnets }
     }
 
+    /// Add standard container bridge and pod subnets to avoid banning container gateways
+    pub fn add_container_subnets(&mut self) {
+        let container_defaults = [
+            "172.17.0.0/16", // default docker0
+            "172.18.0.0/16", // docker-compose custom bridges
+            "172.19.0.0/16",
+            "172.20.0.0/14",
+            "10.42.0.0/16",  // K3s Flannel pods
+            "10.43.0.0/16",  // K3s services
+            "10.244.0.0/16", // K8s Flannel/Calico pods
+            "10.96.0.0/12",  // K8s services
+        ];
+        for cidr in &container_defaults {
+            if let Ok(net) = IpNet::from_str(cidr) {
+                if !self.subnets.contains(&net) {
+                    self.subnets.push(net);
+                }
+            }
+        }
+    }
+
     /// Returns true if `ip` is covered by any ignored IP or subnet
     pub fn is_ignored(&self, ip: IpAddr) -> bool {
         // Always ignore loopback addresses
@@ -63,5 +84,15 @@ mod tests {
         assert!(list.is_ignored(IpAddr::from_str("10.0.0.5").unwrap()));
         assert!(list.is_ignored(IpAddr::from_str("127.0.0.1").unwrap()));
         assert!(!list.is_ignored(IpAddr::from_str("203.0.113.1").unwrap()));
+    }
+
+    #[test]
+    fn test_ignore_list_container_subnets() {
+        let mut list = IgnoreList::new(&[], None);
+        list.add_container_subnets();
+
+        assert!(list.is_ignored(IpAddr::from_str("172.17.0.1").unwrap()));
+        assert!(list.is_ignored(IpAddr::from_str("10.42.1.5").unwrap()));
+        assert!(!list.is_ignored(IpAddr::from_str("203.0.113.88").unwrap()));
     }
 }

@@ -1,0 +1,23 @@
+[Unit]
+Description=fwbull Admin REST API Gateway
+Documentation=https://github.com/fwbull/fwbull
+After=network.target fwbull.service
+Requires=fwbull.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/fwbull-api
+EnvironmentFile=-/etc/sysconfig/fwbull-api
+ExecStart=/usr/local/sbin/fwbull-api --config /etc/fwbull/fwbull.toml $FWBULL_API_OPTS
+Restart=always
+RestartSec=3s
+LimitNOFILE=65535
+
+# Security hardening (runs without Netfilter root capabilities)
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
