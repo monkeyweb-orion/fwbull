@@ -1,0 +1,130 @@
+# ==============================================================================
+# 🚀 fwbull Production Profile: Ultra-Performance & High-Throughput Engine
+# ==============================================================================
+# Recommended for: High-traffic edge gateways, reverse proxies (HAProxy, Envoy,
+#                  Nginx), high-frequency APIs, CDN origins, and heavy conntrack
+#                  networking environments.
+#
+# Key Features:
+# - Minimalist fast-path nftables evaluation ($O(1)$ set lookup overhead).
+# - Aggressive rate limiting on log dispatching to completely prevent Log-induced DoS.
+# - Asynchronous LFD with journald streaming (zero disk polling I/O overhead).
+# - Unused background modules disabled to guarantee <10MB RSS memory footprint.
+# - High-capacity SYN Flood mitigation without packet queuing bottlenecks.
+# ==============================================================================
+
+[general]
+testing_mode = false
+testing_timeout_secs = 0
+log_dropped_packets = true
+log_prefix = "fwbull-drop: "
+# Strict rate limiting to protect CPU and journald under heavy packet floods
+log_rate_limit = "5/minute"
+log_burst_limit = 5
+
+[ports]
+# Standard Inbound Ports (e.g. SSH, HTTP, HTTPS, Prometheus metrics)
+tcp_in = [22, 80, 443, 9100]
+tcp_deny_in = []
+
+# Outbound Ports
+tcp_out = [22, 53, 80, 443]
+tcp_deny_out = []
+filter_outbound = false
+
+udp_in = [53]
+udp_out = [53, 123]
+
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = true
+drop_invalid_packets = true
+tcp_syncookies = true
+syn_backlog = 65535
+protect_ip_spoofing = true
+strict_reverse_path_filtering = true
+ignore_broadcast_icmp = true
+ignore_bogus_error_responses = true
+
+[lists]
+allow_ips = []
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+    "::1/128",
+]
+
+[lfd]
+enabled = true
+backend = "journald"
+journal_units = ["sshd", "ssh"]
+max_failures = 5
+failure_window_secs = 300
+temp_ban_secs = 3600
+perm_block_enabled = true
+perm_block_threshold = 3
+clean_expired_interval_secs = 60
+
+[synflood]
+enabled = true
+rate = "200/second"
+burst = 300
+
+[portscan]
+enabled = true
+max_scans = 5
+scan_window_secs = 60
+temp_ban_secs = 3600
+perm_block_enabled = false
+log_rate_limit = "5/minute"
+log_burst_limit = 3
+log_prefix = "fwbull-scan: "
+
+[connlimit]
+# Disabled by default for maximum throughput; enable only if target services require per-IP concurrency caps
+enabled = false
+
+[portflood]
+# Disabled by default to avoid tracking table overhead on legitimate high-volume web endpoints
+enabled = false
+
+[threat_intel]
+enabled = false
+
+[geoip]
+enabled = false
+
+[messenger]
+enabled = false
+
+[cluster]
+enabled = false
+
+[cluster_profile]
+enabled = false
+
+[portknocking]
+enabled = false
+
+[process_watchdog]
+enabled = false
+
+[dirwatch]
+enabled = false
+
+[dyndns]
+enabled = false
+
+[cloudflare]
+enabled = false
+
+[metrics]
+enabled = true
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"
+
+[api]
+enabled = false

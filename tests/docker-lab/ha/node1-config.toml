@@ -1,0 +1,38 @@
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-ha1-drop: "
+
+[ports]
+tcp_in = [22, 80, 443, 8080]
+tcp_out = [22, 53, 80, 443, 8080]
+udp_in = [53, 3780, 9876]
+udp_out = [53, 3780, 9876]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = false
+
+[lists]
+allow_ips = ["10.254.0.0/24", "172.29.0.0/24"]
+deny_ips = []
+ignore_ips = ["127.0.0.1/32", "10.254.0.0/24"]
+
+[cluster]
+enabled = true
+node_id = "node-01"
+bind_addr = "10.254.0.11:9876"
+peers = ["10.254.0.12:9876"]
+cluster_secret = "test_cluster_secret_key_32_bytes_super_secure!"
+sync_temp_bans = true
+sync_perm_bans = true
+clock_skew_secs = 5
+
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 3
+failure_window_secs = 300
+temp_ban_secs = 3600

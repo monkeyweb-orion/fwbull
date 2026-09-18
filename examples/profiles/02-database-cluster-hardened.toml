@@ -21,7 +21,10 @@ log_prefix = "fwbull-db-drop: "
 # Database ports are opened in Netfilter, but only allowed for IPs in allow_ips
 # PostgreSQL (5432), MySQL (3306), Redis (6379), MongoDB (27017), Prometheus (9100)
 tcp_in = [22, 5432, 3306, 6379, 27017, 9100]
+tcp_deny_in = []
 tcp_out = [22, 53, 80, 443, 5432, 3306]
+tcp_deny_out = [25, 465] # Block direct outbound mail to prevent spam from compromised DB extensions
+filter_outbound = false
 udp_in = [123]
 udp_out = [53, 123]
 icmp_in = true

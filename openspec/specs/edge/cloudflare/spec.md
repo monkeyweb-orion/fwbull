@@ -22,3 +22,8 @@ O subsistema DEVE rastrear os identificadores (`rule_id`) retornados pela Cloudf
 
 ### Requirement: Resiliência e não-bloqueio local
 Falhas de autenticação, rate-limit ou indisponibilidade na API da Cloudflare NÃO DEVEM interromper nem atrasar a aplicação das regras locais no kernel (`nftables`).
+
+#### Scenario: Falha de conectividade ou resposta 5xx da Cloudflare
+- **WHEN** uma chamada de API da Cloudflare falha por erro de rede ou timeout
+- **THEN** o fwbull registra o erro em log como aviso e mantém as regras locais no nftables ativas normalmente.
+

@@ -1,9 +1,18 @@
 #!/bin/sh
 set -e
-if [ "$1" = "remove" ] || [ "$1" = "upgrade" ]; then
+
+if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
     if [ -d /run/systemd/system ]; then
         systemctl stop fwbull.service 2>/dev/null || true
         systemctl disable fwbull.service 2>/dev/null || true
+        systemctl stop fwbull-api.service 2>/dev/null || true
+        systemctl disable fwbull-api.service 2>/dev/null || true
+    fi
+elif [ "$1" = "upgrade" ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl stop fwbull.service 2>/dev/null || true
+        systemctl stop fwbull-api.service 2>/dev/null || true
     fi
 fi
+
 exit 0

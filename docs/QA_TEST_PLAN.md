@@ -46,11 +46,17 @@ Validar atomicidade, integridade das tabelas do kernel, políticas padrão e ger
 
 #### 1.2 Regras de Portas e Serviços
 - **Comando / Ação:** Declarar portas TCP `22, 80, 443` e UDP `53` em `fwbull.toml`.
-- **Teste de Rede:**
+- **Teste de Rede de Entrada:**
   ```bash
   curl -s --connect-timeout 2 http://<IP>:80     # Esperado: Sucesso
   curl -s --connect-timeout 2 http://<IP>:8080   # Esperado: Timeout / DROP
   ```
+- **Teste de Bloqueio de Saída e Filtragem Outbound:**
+  ```bash
+  # Configurar tcp_deny_out = [80, 443] e recarregar
+  curl -s --connect-timeout 2 http://google.com  # Esperado: Timeout / DROP
+  ```
+
 
 #### 1.3 Gerenciamento de IP Sets Dinâmicos
 - **Comandos:**

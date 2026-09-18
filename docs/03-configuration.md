@@ -53,7 +53,12 @@ Defines permitted TCP/UDP ports and ICMP ping behavior. Supports single port int
 ```toml
 [ports]
 tcp_in = [22, 80, 443, "8000-8080"]
+tcp_deny_in = []
+udp_deny_in = []
 tcp_out = [22, 53, 80, 443]
+tcp_deny_out = []
+udp_deny_out = []
+filter_outbound = false
 udp_in = [53]
 udp_out = [53, 123]
 icmp_in = true
@@ -63,7 +68,12 @@ icmp_out = true
 | Parameter | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `tcp_in` | `array` | `[22, 80, 443]` | Inbound TCP ports allowed from external clients. |
-| `tcp_out` | `array` | `[22, 53, 80, 443]` | Outbound TCP ports server processes can connect to. |
+| `tcp_deny_in` | `array` | `[]` | Explicitly blocked inbound TCP ports (priority drop rules). |
+| `udp_deny_in` | `array` | `[]` | Explicitly blocked inbound UDP ports (priority drop rules). |
+| `tcp_out` | `array` | `[22, 53, 80, 443]` | Outbound TCP ports allowed when `filter_outbound = true`. |
+| `tcp_deny_out` | `array` | `[]` | Explicitly blocked outbound TCP ports (e.g. `[25, 465, 80]`). |
+| `udp_deny_out` | `array` | `[]` | Explicitly blocked outbound UDP ports. |
+| `filter_outbound` | `boolean` | `false` | When `true`, enforces strict outbound filtering (`policy drop` on output chain, allowing only `tcp_out`, `udp_out`, `icmp_out`, `lo`, and established sessions). |
 | `udp_in` | `array` | `[53]` | Inbound UDP ports allowed (e.g., DNS, WireGuard). |
 | `udp_out` | `array` | `[53, 123]` | Outbound UDP ports allowed (e.g., DNS resolution, NTP). |
 | `icmp_in` | `boolean` | `true` | Allows incoming ICMP Echo Requests (ping). |
@@ -492,6 +502,9 @@ Pre-tuned, fully commented configuration files for real-world server roles are a
 | [**`08-dns-authoritative-server.toml`**](../examples/profiles/08-dns-authoritative-server.toml) | **Authoritative DNS (BIND9)** | Port 53 UDP/TCP rate limits, zone transfer whitelisting, anti-amplification. |
 | [**`09-dedicated-mail-server.toml`**](../examples/profiles/09-dedicated-mail-server.toml) | **Dedicated Mail Server (Postfix/Dovecot)** | Ports 25/465/587/993/995, SASL brute force LFD rules, SMTP connection rate limits. |
 | [**`10-nodejs-microservices-vps.toml`**](../examples/profiles/10-nodejs-microservices-vps.toml) | **Modern VPS (Node.js/Next.js/PM2)** | Public 80/443 reverse proxy, internal backend port isolation (3000/8080), exploit probe filters. |
+| [**`11-high-availability-gateway-cluster.toml`**](../examples/profiles/11-high-availability-gateway-cluster.toml) | **High-Availability Cluster Gateway** | Dual-node active/passive redundant gateway, VRRP/conntrack sync, P2P HMAC mesh. |
+| [**`12-python-security-automation.toml`**](../examples/profiles/12-python-security-automation.toml) | **Python Automation & SIEM Hook** | Discord/Slack rich embed webhooks, Elasticsearch ECS forwarder, UDS IPC stream. |
+| [**`13-ultra-performance-high-throughput.toml`**](../examples/profiles/13-ultra-performance-high-throughput.toml) | **Ultra-Performance & High-Throughput** | Minimalist fast-path O(1), journald streaming, strict log rate limits, <10MB RAM. |
 
 ### Using a Profile in Production
 

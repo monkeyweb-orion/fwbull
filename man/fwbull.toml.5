@@ -20,13 +20,28 @@ Enables kernel logging for dropped incoming packets.
 Syslog / journald prefix attached to dropped packet log lines.
 
 .SS [ports]
-Specifies inbound and outbound allowed network ports and ICMP ping behavior.
+Specifies inbound and outbound allowed network ports, explicit deny rules, outbound filtering, and ICMP ping behavior.
 .TP
 .B tcp_in \fR(\fIarray of integers or strings\fR, default: \fB[22, 80, 443]\fR)
 Allowed incoming TCP ports (e.g. \fI[22, 80, 443, "8000-8080"]\fR).
 .TP
+.B tcp_deny_in \fR(\fIarray of integers or strings\fR, default: \fB[]\fR)
+Explicitly blocked inbound TCP ports (priority drop rules).
+.TP
+.B udp_deny_in \fR(\fIarray of integers or strings\fR, default: \fB[]\fR)
+Explicitly blocked inbound UDP ports (priority drop rules).
+.TP
 .B tcp_out \fR(\fIarray of integers or strings\fR, default: \fB[22, 53, 80, 443]\fR)
-Allowed outgoing TCP ports.
+Allowed outgoing TCP ports when \fBfilter_outbound\fR is true.
+.TP
+.B tcp_deny_out \fR(\fIarray of integers or strings\fR, default: \fB[]\fR)
+Explicitly blocked outbound TCP ports (e.g. \fI[25, 465, 80]\fR).
+.TP
+.B udp_deny_out \fR(\fIarray of integers or strings\fR, default: \fB[]\fR)
+Explicitly blocked outbound UDP ports.
+.TP
+.B filter_outbound \fR(\fIboolean\fR, default: \fBfalse\fR)
+When true, enforces strict outbound filtering (\fIpolicy drop\fR on output chain) allowing only ports defined in \fBtcp_out\fR, \fBudp_out\fR, \fBicmp_out\fR, loopback, and established sessions.
 .TP
 .B udp_in \fR(\fIarray of integers or strings\fR, default: \fB[53]\fR)
 Allowed incoming UDP ports.

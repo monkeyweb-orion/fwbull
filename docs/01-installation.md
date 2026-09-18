@@ -72,9 +72,40 @@ You can test the binary immediately without root or firewall changes using:
 
 ---
 
-## 🚀 Automated Installation
+## 📦 Native Package Installation (.deb / .rpm)
 
-`fwbull` includes an automated installation script (`scripts/install.sh`) that installs the binary, sets up configuration directories, and registers the systemd service.
+You can install `fwbull` directly using native package managers on Debian/Ubuntu or RHEL/Fedora family systems.
+
+### Debian / Ubuntu (`.deb`)
+```bash
+# Install via dpkg or apt
+sudo dpkg -i fwbull_0.1.0-1_amd64.deb
+# or
+sudo apt install ./fwbull_0.1.0-1_amd64.deb
+```
+
+### RHEL / Rocky Linux / AlmaLinux / Fedora (`.rpm`)
+```bash
+# Install via dnf or rpm
+sudo dnf install ./fwbull-0.1.0-1.x86_64.rpm
+# or
+sudo rpm -i fwbull-0.1.0-1.x86_64.rpm
+```
+
+### Building Packages Locally
+```bash
+# Install packaging tools
+cargo install cargo-deb cargo-generate-rpm
+
+# Generate all packages and shell completions
+bash packaging/build_packages.sh
+```
+
+---
+
+## 🚀 Script Installation (from Source)
+
+To install `fwbull` system-wide via the helper script:
 
 ```bash
 sudo bash scripts/install.sh

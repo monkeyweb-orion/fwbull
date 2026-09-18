@@ -1,5 +1,6 @@
 pub mod completions;
 pub mod csf_importer;
+pub mod geoip;
 #[cfg(feature = "tui")]
 pub mod tui;
 
@@ -90,4 +91,48 @@ pub enum Commands {
         #[arg(long, default_value_t = true)]
         include_lists: bool,
     },
+    /// High Availability (HA) and Cluster Mesh management
+    Cluster {
+        #[command(subcommand)]
+        subcommand: ClusterCommands,
+    },
+    /// GeoIP country zone databases synchronization and status management
+    Geoip {
+        #[command(subcommand)]
+        subcommand: GeoipCommands,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum GeoipCommands {
+    /// Download and synchronize localized country zone databases
+    Update {
+        /// Optional specific country ISO codes to download (e.g. -c BR -c US)
+        #[arg(short, long, value_name = "COUNTRIES")]
+        countries: Option<Vec<String>>,
+
+        /// Automatically reload updated sets into running firewall
+        #[arg(long)]
+        reload: bool,
+    },
+    /// Inspect local GeoIP country databases, CIDR counts, and freshness
+    Status,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum ClusterCommands {
+    /// Perform healthcheck for VRRP/keepalived scripts (exits 0 if healthy, 1 if unhealthy)
+    Healthcheck {
+        /// Quiet mode - suppress human-readable output and only rely on exit code
+        #[arg(short, long)]
+        quiet: bool,
+    },
+    /// Notify firewall daemon of HA state transition (master, backup, fault)
+    Notify {
+        /// HA state (master, backup, fault)
+        #[arg(short, long, value_name = "STATE")]
+        state: String,
+    },
+    /// Verify rule parity and configuration checksum against cluster peers
+    VerifyParity,
 }

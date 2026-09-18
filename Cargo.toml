@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 authors = ["fwbull team"]
 description = "High-performance, resource-efficient host firewall for Linux using nftables"
+license = "GPL-3.0-or-later OR MIT"
 
 [dependencies]
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "signal", "time", "sync", "fs", "io-util", "process"] }
@@ -68,6 +69,9 @@ assets = [
     ["systemd/fwbull-api.service", "lib/systemd/system/fwbull-api.service", "644"],
     ["man/fwbull.8", "usr/share/man/man8/fwbull.8", "644"],
     ["man/fwbull.toml.5", "usr/share/man/man5/fwbull.toml.5", "644"],
+    ["target/completions/fwbull.bash", "usr/share/bash-completion/completions/fwbull", "644"],
+    ["target/completions/_fwbull", "usr/share/zsh/vendor-completions/_fwbull", "644"],
+    ["target/completions/fwbull.fish", "usr/share/fish/vendor_completions.d/fwbull.fish", "644"],
 ]
 maintainer-scripts = "packaging/debian"
 
@@ -81,4 +85,7 @@ assets = [
     { source = "systemd/fwbull-api.service", dest = "/usr/lib/systemd/system/fwbull-api.service", mode = "644" },
     { source = "man/fwbull.8", dest = "/usr/share/man/man8/fwbull.8", mode = "644" },
     { source = "man/fwbull.toml.5", dest = "/usr/share/man/man5/fwbull.toml.5", mode = "644" },
+    { source = "target/completions/fwbull.bash", dest = "/usr/share/bash-completion/completions/fwbull", mode = "644" },
+    { source = "target/completions/_fwbull", dest = "/usr/share/zsh/site-functions/_fwbull", mode = "644" },
+    { source = "target/completions/fwbull.fish", dest = "/usr/share/fish/vendor_completions.d/fwbull.fish", mode = "644" },
 ]

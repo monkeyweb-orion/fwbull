@@ -3,4 +3,4 @@ pub mod ruleset;
 pub mod ipset;
 pub mod geoip;
 
-pub use geoip::GeoIpDatabase;
+pub use geoip::{CountryZoneMetadata, GeoIpDatabase, GeoIpSyncer, SyncResult};

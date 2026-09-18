@@ -18,14 +18,27 @@ fi
 
 # 3. Build release binary if in source tree
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ -f "$SCRIPT_DIR/Cargo.toml" ]]; then
+BIN_SRC="$SCRIPT_DIR/target/release/fwbull"
+TOP_BIN_SRC="$SCRIPT_DIR/target/release/fwbulltop"
+
+if [[ -f "$BIN_SRC" ]]; then
+    echo "[*] Using existing pre-built release binary at $BIN_SRC..."
+elif [[ -f "$SCRIPT_DIR/Cargo.toml" ]]; then
     echo "[*] Compiling optimized release binary..."
-    cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
-    BIN_SRC="$SCRIPT_DIR/target/release/fwbull"
-    TOP_BIN_SRC="$SCRIPT_DIR/target/release/fwbulltop"
-else
+    if [[ -n "${SUDO_USER:-}" ]] && command -v sudo &>/dev/null; then
+        sudo -u "$SUDO_USER" cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
+    elif command -v cargo &>/dev/null; then
+        cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
+    else
+        echo "[-] Error: cargo not found in PATH." >&2
+        exit 1
+    fi
+elif [[ -f "./fwbull" ]]; then
     BIN_SRC="./fwbull"
     TOP_BIN_SRC="./fwbulltop"
+else
+    echo "[-] Error: no binary or source tree found." >&2
+    exit 1
 fi
 
 # 4. Install Binaries

@@ -19,7 +19,11 @@ log_prefix = "fwbull-bastion-drop: "
 [ports]
 # Note: SSH (22) is NOT opened by default in tcp_in; it is unlocked on-demand via Port Knocking!
 tcp_in = [9100]
+tcp_deny_in = []
 tcp_out = [22, 53, 80, 443]
+tcp_deny_out = []
+# Enforce strict outbound filtering (Zero Trust: only allow essential outbound management ports)
+filter_outbound = true
 udp_in = []
 udp_out = [53, 123]
 icmp_in = false # Stealth mode: do not respond to ping probes from internet

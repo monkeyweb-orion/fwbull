@@ -167,6 +167,14 @@ pub struct GeneralConfig {
     /// Log level prefix for syslog / journald (default: "fwbull-drop: ")
     #[serde(default = "default_log_prefix")]
     pub log_prefix: String,
+
+    /// Log rate limit (e.g. "10/minute", "5/second") to prevent Log DoS
+    #[serde(default = "default_log_rate_limit")]
+    pub log_rate_limit: String,
+
+    /// Initial packet burst limit for dropped packet logging (default: 5)
+    #[serde(default = "default_log_burst_limit")]
+    pub log_burst_limit: u32,
 }
 
 impl Default for GeneralConfig {
@@ -176,6 +184,8 @@ impl Default for GeneralConfig {
             testing_timeout_secs: default_testing_timeout_secs(),
             log_dropped_packets: default_true(),
             log_prefix: default_log_prefix(),
+            log_rate_limit: default_log_rate_limit(),
+            log_burst_limit: default_log_burst_limit(),
         }
     }
 }
@@ -204,6 +214,26 @@ pub struct PortsConfig {
     #[serde(default = "default_udp_out")]
     pub udp_out: Vec<PortRange>,
 
+    /// Explicitly blocked inbound TCP ports
+    #[serde(default)]
+    pub tcp_deny_in: Vec<PortRange>,
+
+    /// Explicitly blocked inbound UDP ports
+    #[serde(default)]
+    pub udp_deny_in: Vec<PortRange>,
+
+    /// Explicitly blocked outbound TCP ports (when filter_outbound = false)
+    #[serde(default)]
+    pub tcp_deny_out: Vec<PortRange>,
+
+    /// Explicitly blocked outbound UDP ports (when filter_outbound = false)
+    #[serde(default)]
+    pub udp_deny_out: Vec<PortRange>,
+
+    /// Enforce strict outbound filtering (policy drop on output chain)
+    #[serde(default)]
+    pub filter_outbound: bool,
+
     /// Allow incoming ICMP ping (Echo Request)
     #[serde(default = "default_true")]
     pub icmp_in: bool,
@@ -220,6 +250,11 @@ impl Default for PortsConfig {
             tcp_out: default_tcp_out(),
             udp_in: default_udp_in(),
             udp_out: default_udp_out(),
+            tcp_deny_in: Vec::new(),
+            udp_deny_in: Vec::new(),
+            tcp_deny_out: Vec::new(),
+            udp_deny_out: Vec::new(),
+            filter_outbound: false,
             icmp_in: default_true(),
             icmp_out: default_true(),
         }
@@ -473,6 +508,14 @@ pub struct PortscanConfig {
     /// Log prefix used by nftables for portscan drops
     #[serde(default = "default_scan_log_prefix")]
     pub log_prefix: String,
+
+    /// Log rate limit for portscan detection logs (default: "10/minute")
+    #[serde(default = "default_log_rate_limit")]
+    pub log_rate_limit: String,
+
+    /// Initial burst limit for portscan logs (default: 5)
+    #[serde(default = "default_log_burst_limit")]
+    pub log_burst_limit: u32,
 }
 
 impl Default for PortscanConfig {
@@ -483,6 +526,8 @@ impl Default for PortscanConfig {
             scan_window_secs: default_scan_window_secs(),
             temp_ban_secs: default_scan_ban_secs(),
             log_prefix: default_scan_log_prefix(),
+            log_rate_limit: default_log_rate_limit(),
+            log_burst_limit: default_log_burst_limit(),
         }
     }
 }
@@ -705,6 +750,50 @@ pub struct GeoIpConfig {
 
     /// Path to GeoIP CIDR database directory (default: "/var/lib/fwbull/geoip" or "/usr/share/fwbull/geoip")
     pub db_path: Option<PathBuf>,
+
+    /// Enable automatic periodic background download and update of country zones
+    #[serde(default = "default_false")]
+    pub auto_update: bool,
+
+    /// Interval in days for automatic GeoIP database updates (default: 7)
+    #[serde(default = "default_geoip_update_interval_days")]
+    pub update_interval_days: u64,
+
+    /// URL template for downloading IPv4 country zone files (default: "https://www.ipdeny.com/ipblocks/data/countries/{cc}.zone")
+    #[serde(default = "default_source_url_v4")]
+    pub source_url_v4: String,
+
+    /// URL template for downloading IPv6 country zone files (default: "https://www.ipdeny.com/ipv6/ipaddresses/blocks/{cc}.zone")
+    #[serde(default = "default_source_url_v6")]
+    pub source_url_v6: String,
+}
+
+impl GeoIpConfig {
+    /// Return all unique country codes configured across `cc_deny`, `cc_allow`, and `cc_allow_ports`.
+    pub fn all_configured_countries(&self) -> Vec<String> {
+        let mut countries = std::collections::BTreeSet::new();
+        for cc in &self.cc_deny {
+            let trimmed = cc.trim().to_uppercase();
+            if !trimmed.is_empty() {
+                countries.insert(trimmed);
+            }
+        }
+        for cc in &self.cc_allow {
+            let trimmed = cc.trim().to_uppercase();
+            if !trimmed.is_empty() {
+                countries.insert(trimmed);
+            }
+        }
+        for rule in &self.cc_allow_ports {
+            for cc in &rule.countries {
+                let trimmed = cc.trim().to_uppercase();
+                if !trimmed.is_empty() {
+                    countries.insert(trimmed);
+                }
+            }
+        }
+        countries.into_iter().collect()
+    }
 }
 
 impl Default for GeoIpConfig {
@@ -715,6 +804,10 @@ impl Default for GeoIpConfig {
             cc_allow: Vec::new(),
             cc_allow_ports: Vec::new(),
             db_path: None,
+            auto_update: default_false(),
+            update_interval_days: default_geoip_update_interval_days(),
+            source_url_v4: default_source_url_v4(),
+            source_url_v6: default_source_url_v6(),
         }
     }
 }
@@ -1045,6 +1138,18 @@ fn default_false() -> bool {
     false
 }
 
+fn default_geoip_update_interval_days() -> u64 {
+    7
+}
+
+fn default_source_url_v4() -> String {
+    "https://www.ipdeny.com/ipblocks/data/countries/{cc}.zone".to_string()
+}
+
+fn default_source_url_v6() -> String {
+    "https://www.ipdeny.com/ipv6/ipaddresses/blocks/{cc}.zone".to_string()
+}
+
 fn default_synflood_rate() -> String {
     "100/second".to_string()
 }
@@ -1123,6 +1228,14 @@ fn default_testing_timeout_secs() -> u64 {
 
 fn default_log_prefix() -> String {
     "fwbull-drop: ".to_string()
+}
+
+fn default_log_rate_limit() -> String {
+    "10/minute".to_string()
+}
+
+fn default_log_burst_limit() -> u32 {
+    5
 }
 
 fn default_table_name() -> String {
@@ -1891,6 +2004,53 @@ mod tests {
         let default_cfg = FwConfig::default();
         assert_eq!(default_cfg.lfd.backend, LfdBackend::Auto);
         assert!(default_cfg.lfd.journal_units.contains(&"sshd".to_string()));
+    }
+
+    #[test]
+    fn test_geoip_sync_config_and_countries() {
+        let toml_str = r#"
+        [geoip]
+        enabled = true
+        cc_deny = ["cn", "RU"]
+        cc_allow = ["br"]
+        cc_allow_ports = [
+            { ports = [22], countries = ["us", "br"] },
+            { ports = [80, 443], countries = ["fr"] }
+        ]
+        auto_update = true
+        update_interval_days = 14
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.geoip.enabled);
+        assert!(cfg.geoip.auto_update);
+        assert_eq!(cfg.geoip.update_interval_days, 14);
+        assert_eq!(cfg.geoip.source_url_v4, "https://www.ipdeny.com/ipblocks/data/countries/{cc}.zone");
+
+        let countries = cfg.geoip.all_configured_countries();
+        assert_eq!(countries, vec!["BR", "CN", "FR", "RU", "US"]);
+    }
+
+    #[test]
+    fn test_ports_config_deny_and_filter_outbound() {
+        let toml_str = r#"
+        [ports]
+        tcp_in = [22]
+        tcp_deny_in = [23, "8000-8080"]
+        udp_deny_in = [5060]
+        tcp_out = [22, 53, 80, 443]
+        tcp_deny_out = [25, 465]
+        udp_deny_out = [1900]
+        filter_outbound = true
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert_eq!(cfg.ports.tcp_in, vec![PortRange::single(22)]);
+        assert_eq!(cfg.ports.tcp_deny_in, vec![PortRange::single(23), PortRange::range(8000, 8080).unwrap()]);
+        assert_eq!(cfg.ports.udp_deny_in, vec![PortRange::single(5060)]);
+        assert_eq!(cfg.ports.tcp_deny_out, vec![PortRange::single(25), PortRange::single(465)]);
+        assert_eq!(cfg.ports.udp_deny_out, vec![PortRange::single(1900)]);
+        assert!(cfg.ports.filter_outbound);
     }
 }
 

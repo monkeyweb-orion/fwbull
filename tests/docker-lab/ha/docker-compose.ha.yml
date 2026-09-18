@@ -1,0 +1,63 @@
+services:
+  fwbull-ha-node1:
+    build:
+      context: ..
+      dockerfile: Dockerfile.server
+    container_name: fwbull-ha-node1
+    hostname: fwbull-ha-node1
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    networks:
+      public-net:
+        ipv4_address: 172.29.0.11
+      sync-net:
+        ipv4_address: 10.254.0.11
+    volumes:
+      - ../../../target/release/fwbull:/usr/local/sbin/fwbull:ro
+      - ../../../target/release/fwbull-api:/usr/local/sbin/fwbull-api:ro
+      - ./node1-config.toml:/etc/fwbull/fwbull.toml:ro
+
+  fwbull-ha-node2:
+    build:
+      context: ..
+      dockerfile: Dockerfile.server
+    container_name: fwbull-ha-node2
+    hostname: fwbull-ha-node2
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    networks:
+      public-net:
+        ipv4_address: 172.29.0.12
+      sync-net:
+        ipv4_address: 10.254.0.12
+    volumes:
+      - ../../../target/release/fwbull:/usr/local/sbin/fwbull:ro
+      - ../../../target/release/fwbull-api:/usr/local/sbin/fwbull-api:ro
+      - ./node2-config.toml:/etc/fwbull/fwbull.toml:ro
+
+  fwbull-ha-client:
+    build:
+      context: ..
+      dockerfile: Dockerfile.client
+    container_name: fwbull-ha-client
+    hostname: fwbull-ha-client
+    networks:
+      public-net:
+        ipv4_address: 172.29.0.100
+    depends_on:
+      - fwbull-ha-node1
+      - fwbull-ha-node2
+
+networks:
+  public-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+  sync-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.254.0.0/24

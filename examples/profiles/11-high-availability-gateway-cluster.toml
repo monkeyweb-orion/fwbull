@@ -1,0 +1,87 @@
+# ==============================================================================
+# 🛡️ fwbull Production Profile: High Availability (HA) & Gateway Cluster
+# ==============================================================================
+# Recommended for: Redundant Dual-Node Firewall Gateways (Active/Passive),
+#                  Edge Load Balancers, and High-Availability VPC Ingress.
+#
+# Architecture:
+# - Virtual IP (VIP) & Failover: keepalived (VRRP, IP protocol 112)
+# - L4 Connection State Sync:    conntrackd (UDP/TCP port 3780 on dedicated sync link)
+# - Security & Ban State Sync:   fwbull Cluster Mesh (HMAC-SHA256, UDP port 9876)
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-ha-drop: "
+
+[ports]
+# Public services exposed via VIP (SSH, HTTP, HTTPS, WireGuard)
+tcp_in = [22, 80, 443]
+tcp_out = [22, 53, 80, 443, 123]
+udp_in = [53, 51820]
+udp_out = [53, 123]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = false
+# Interfaces protegidas (eth0 = WAN/VIP, eth1 = Sync Link privada ponto-a-ponto)
+protected_interfaces = ["eth0", "eth1"]
+drop_invalid_packets = true
+tcp_syncookies = true
+syn_backlog = 8192
+protect_ip_spoofing = true
+strict_reverse_path_filtering = true
+
+[lists]
+# Whitelist do link de sincronização dedicado e subnets confiáveis
+allow_ips = [
+    "10.254.0.0/30",     # Ponto-a-Ponto de Sincronização entre Nó 1 e Nó 2
+    "192.168.1.0/24",    # Rede Local de Gestão
+]
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+    "10.254.0.0/30",
+]
+
+# ------------------------------------------------------------------------------
+# 🛰️ Sincronização de Bans de Segurança em Tempo Real (Cluster Mesh)
+# ------------------------------------------------------------------------------
+[cluster]
+enabled = true
+node_id = "fwbull-node-01"            # Nó secundário deve utilizar "fwbull-node-02"
+bind_addr = "10.254.0.1:9876"         # Escuta no link privado dedicado
+peers = ["10.254.0.2:9876"]           # Endereço do nó secundário
+cluster_secret = "CHANGE_ME_SUPER_SECRET_HMAC_KEY_32_BYTES_MIN"
+sync_temp_bans = true                 # Propaga bans temporários do LFD
+sync_perm_bans = true                 # Propaga bans permanentes
+clock_skew_secs = 5                   # Janela de tolerância anti-replay
+
+# ------------------------------------------------------------------------------
+# 🛡️ Login Failure Daemon (LFD) - Defesa ativa em failover
+# ------------------------------------------------------------------------------
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 3
+failure_window_secs = 300
+temp_ban_secs = 3600                  # 1 hora de ban temporário
+perm_block_enabled = true
+perm_block_threshold = 3
+
+# ------------------------------------------------------------------------------
+# 🚫 Port Scan & Flood Mitigation
+# ------------------------------------------------------------------------------
+[portscan]
+enabled = true
+block_time_secs = 1800
+scan_threshold = 5
+
+[portflood]
+enabled = true
+ports = [22, 80, 443]
+max_hits = 100
+window_secs = 10

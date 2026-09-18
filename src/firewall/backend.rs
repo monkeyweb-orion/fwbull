@@ -39,6 +39,24 @@ pub trait FirewallBackend: Send + Sync {
         table_name: &str,
         set_name: &str,
     ) -> Result<Vec<String>>;
+
+    /// Atomically flush and repopulate GeoIP sets without dropping table or active connections
+    async fn reload_geoip_sets(
+        &self,
+        config: &crate::config::FwConfig,
+        geoip_db: &crate::firewall::geoip::GeoIpDatabase,
+    ) -> Result<CommandOutput> {
+        let transaction = crate::firewall::ruleset::RulesetBuilder::build_geoip_reload_transaction(config, geoip_db);
+        if transaction.trim().is_empty() {
+            return Ok(CommandOutput {
+                success: true,
+                stdout: String::new(),
+                stderr: String::new(),
+                status_code: Some(0),
+            });
+        }
+        self.apply_ruleset(&transaction).await
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -292,6 +292,30 @@ impl SecurityEvent {
             Self::PortKnock { service, .. } => service,
         }
     }
+
+    pub fn ports_string(&self) -> String {
+        match self {
+            Self::TempBan { ports, .. } | Self::PermanentBan { ports, .. } | Self::Portscan { ports, .. } => {
+                ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")
+            }
+            Self::PortKnock { target_port, .. } => target_port.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn timestamp(&self) -> u64 {
+        match self {
+            Self::TempBan { timestamp, .. }
+            | Self::PermanentBan { timestamp, .. }
+            | Self::Unban { timestamp, .. }
+            | Self::Portscan { timestamp, .. }
+            | Self::DynDnsUpdated { timestamp, .. }
+            | Self::ExploitDetected { timestamp, .. }
+            | Self::ProcessAlert { timestamp, .. }
+            | Self::ClusterSync { timestamp, .. }
+            | Self::PortKnock { timestamp, .. } => *timestamp,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -335,10 +359,10 @@ mod tests {
     #[test]
     fn test_script_dispatcher_formatting() {
         let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
-        let event = SecurityEvent::temp_ban(ip, "dovecot", 1800, "IMAP auth fail");
+        let event = SecurityEvent::temp_ban_with_ports(ip, "dovecot", vec![143, 993], 1800, "IMAP auth fail");
 
         let dispatcher = script::ScriptDispatcher::new(
-            Some("/usr/local/bin/alert.sh --ip {ip} --service {service} --reason '{reason}'".to_string()),
+            Some("python3 alert.py --ip {ip} --service {service} --reason '{reason}' --ports '{ports}' --ts {timestamp}".to_string()),
             None,
             None,
             5,
@@ -348,10 +372,11 @@ mod tests {
         let template = dispatcher.get_command_template(&event).unwrap();
         let formatted = dispatcher.format_command(template, &event);
 
-        assert_eq!(
-            formatted,
-            "/usr/local/bin/alert.sh --ip 192.0.2.1 --service dovecot --reason 'IMAP auth fail'"
-        );
+        assert!(formatted.contains("--ip 192.0.2.1"));
+        assert!(formatted.contains("--service dovecot"));
+        assert!(formatted.contains("--reason 'IMAP auth fail'"));
+        assert!(formatted.contains("--ports '143,993'"));
+        assert!(formatted.contains(&format!("--ts {}", event.timestamp())));
     }
 
     #[test]

@@ -66,12 +66,16 @@ impl ScriptDispatcher {
         let service_str = event.service();
         let reason_str = event.reason();
         let action_str = event.action_name();
+        let ports_str = event.ports_string();
+        let timestamp_str = event.timestamp().to_string();
 
         template
             .replace("{ip}", &ip_str)
             .replace("{service}", service_str)
             .replace("{reason}", reason_str)
             .replace("{action}", action_str)
+            .replace("{ports}", &ports_str)
+            .replace("{timestamp}", &timestamp_str)
     }
 
     pub async fn dispatch(&self, event: SecurityEvent) {
@@ -111,6 +115,8 @@ impl ScriptDispatcher {
             cmd.env("FWBULL_EVENT_IP", event.ip().map(|i| i.to_string()).unwrap_or_default());
             cmd.env("FWBULL_EVENT_SERVICE", event.service());
             cmd.env("FWBULL_EVENT_REASON", event.reason());
+            cmd.env("FWBULL_EVENT_PORTS", event.ports_string());
+            cmd.env("FWBULL_EVENT_TIMESTAMP", event.timestamp().to_string());
             cmd.env("FWBULL_EVENT_PAYLOAD", payload_json);
 
             let child_fut = cmd.output();

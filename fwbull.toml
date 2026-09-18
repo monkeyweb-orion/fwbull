@@ -6,13 +6,27 @@ testing_mode = true
 testing_timeout_secs = 300
 log_dropped_packets = true
 log_prefix = "fwbull-drop: "
+# Token Bucket rate-limiting for dropped packets to prevent Log-induced DoS
+log_rate_limit = "10/minute"
+log_burst_limit = 5
 
 [ports]
 # Ports to allow inbound (e.g. 22 for SSH, 80 for HTTP, 443 for HTTPS)
 tcp_in = [22, 80, 443]
 
+# Explicitly blocked inbound ports (priority drop rules)
+tcp_deny_in = []
+udp_deny_in = []
+
 # Outbound allowed ports
 tcp_out = [22, 53, 80, 443]
+
+# Explicitly blocked outbound ports (e.g. [25, 465] to block direct SMTP, or [80, 443])
+tcp_deny_out = []
+udp_deny_out = []
+
+# Enforce strict outbound filtering (policy drop on output chain, allowing only tcp_out/udp_out/icmp_out)
+filter_outbound = false
 
 # Inbound/Outbound UDP ports
 udp_in = [53]
@@ -90,6 +104,8 @@ max_scans = 3
 scan_window_secs = 60
 temp_ban_secs = 7200
 log_prefix = "fwbull-scan: "
+log_rate_limit = "10/minute"
+log_burst_limit = 5
 
 [synflood]
 # SYN Flood mitigation (rate limit on TCP SYN packets)

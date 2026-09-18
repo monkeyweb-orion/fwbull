@@ -1,0 +1,106 @@
+# ==============================================================================
+# 🛡️ fwbull Production Profile: Python Security Automation & Extensibility
+# ==============================================================================
+# Recommended for: Enterprise SIEM integrations (Elasticsearch, Splunk, OpenSearch),
+#                  ChatOps incident alerting (Discord, Slack, Telegram),
+#                  and Custom Python daemons/automation via Unix Domain Sockets.
+#
+# Architecture:
+# - Asynchronous Script Hooks: Spawns isolated Python subprocesses on bans/unbans
+# - Real-time IPC Streaming:   Zero-overhead NDJSON event stream on Unix Domain Socket
+# - Native Resource Control:   Non-blocking execution, semaphore concurrency, and timeouts
+# ==============================================================================
+
+[general]
+testing_mode = false
+log_dropped_packets = true
+log_prefix = "fwbull-auto-drop: "
+log_rate_limit = "10/minute"
+log_burst_limit = 5
+
+[ports]
+tcp_in = [22, 80, 443]
+tcp_out = [22, 53, 80, 443, 9200]
+udp_in = []
+udp_out = [53, 123]
+icmp_in = true
+icmp_out = true
+
+[network]
+table_name = "fwbull"
+enable_ipv6 = true
+protected_interfaces = []
+
+[lists]
+allow_ips = [
+    "127.0.0.1/32",
+    "::1/128",
+    "192.168.1.0/24",
+]
+deny_ips = []
+ignore_ips = [
+    "127.0.0.1/32",
+    "::1/128",
+]
+
+# ------------------------------------------------------------------------------
+# 🐍 Python Asynchronous Script Hooks & Notifications
+# ------------------------------------------------------------------------------
+[notifications]
+enabled = true
+
+# Command executed on temporary and permanent bans
+# Placeholders: {action}, {ip}, {service}, {reason}, {ports}, {timestamp}
+on_ban = "python3 /etc/fwbull/plugins/discord_slack_notifier.py --action {action} --ip {ip} --service {service} --reason '{reason}' --ports '{ports}' --timestamp {timestamp}"
+
+# Command executed on IP unban events
+on_unban = "python3 /etc/fwbull/plugins/discord_slack_notifier.py --action unban --ip {ip} --reason '{reason}'"
+
+# Command executed when a port scan is detected
+on_portscan = "python3 /etc/fwbull/plugins/discord_slack_notifier.py --action portscan --ip {ip} --ports '{ports}' --reason '{reason}'"
+
+# Timeout per script execution (prevents slow or stuck scripts from hanging)
+script_timeout_secs = 10
+
+# Maximum concurrent Python subprocesses permitted
+max_concurrent_scripts = 5
+
+# ------------------------------------------------------------------------------
+# 🔌 Unix Domain Socket IPC for Real-Time Streaming & Daemons
+# ------------------------------------------------------------------------------
+[plugins]
+enabled = true
+
+# Real-time NDJSON event stream socket for daemons (e.g. ipc_stream_consumer.py)
+events_socket = "/run/fwbull/events.sock"
+
+# Bidirectional control socket for runtime status queries and dynamic bans
+control_socket = "/run/fwbull/control.sock"
+
+# ------------------------------------------------------------------------------
+# 🛡️ Login Failure Daemon (LFD)
+# ------------------------------------------------------------------------------
+[lfd]
+enabled = true
+log_path = "/var/log/auth.log"
+max_failures = 4
+failure_window_secs = 300
+temp_ban_secs = 3600
+perm_block_enabled = true
+perm_block_threshold = 3
+
+# ------------------------------------------------------------------------------
+# 🚫 Port Scan & Flood Detection
+# ------------------------------------------------------------------------------
+[portscan]
+enabled = true
+block_time_secs = 1800
+scan_threshold = 5
+log_rate_limit = "5/minute"
+log_burst_limit = 3
+
+[portflood]
+enabled = true
+ports = [22, 80, 443]
+max_hits = 50
+window_secs = 10

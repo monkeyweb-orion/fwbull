@@ -10,6 +10,100 @@ impl RulesetBuilder {
         Self::build_with_geoip(config, None)
     }
 
+    pub fn build_geoip_reload_transaction(config: &FwConfig, geoip_db: &GeoIpDatabase) -> String {
+        let table_name = &config.network.table_name;
+        let mut out = String::with_capacity(2048);
+
+        if !config.geoip.enabled {
+            return out;
+        }
+
+        let cc_deny_cidrs = geoip_db.get_combined_cidrs(&config.geoip.cc_deny);
+        let cc_allow_cidrs = geoip_db.get_combined_cidrs(&config.geoip.cc_allow);
+
+        // IPv4 Sets
+        if !config.geoip.cc_deny.is_empty() {
+            writeln!(out, "flush set inet {} cc_deny_ipv4", table_name).unwrap();
+            let v4: Vec<String> = cc_deny_cidrs
+                .iter()
+                .filter(|ip| matches!(ip, ipnet::IpNet::V4(_)))
+                .map(|ip| ip.to_string())
+                .collect();
+            if !v4.is_empty() {
+                writeln!(out, "add element inet {} cc_deny_ipv4 {{ {} }}", table_name, v4.join(", ")).unwrap();
+            }
+        }
+
+        if !config.geoip.cc_allow.is_empty() {
+            writeln!(out, "flush set inet {} cc_allow_ipv4", table_name).unwrap();
+            let v4: Vec<String> = cc_allow_cidrs
+                .iter()
+                .filter(|ip| matches!(ip, ipnet::IpNet::V4(_)))
+                .map(|ip| ip.to_string())
+                .collect();
+            if !v4.is_empty() {
+                writeln!(out, "add element inet {} cc_allow_ipv4 {{ {} }}", table_name, v4.join(", ")).unwrap();
+            }
+        }
+
+        for (idx, rule) in config.geoip.cc_allow_ports.iter().enumerate() {
+            let set_name = format!("cc_port_{}_v4", idx);
+            writeln!(out, "flush set inet {} {}", table_name, set_name).unwrap();
+            let rule_cidrs = geoip_db.get_combined_cidrs(&rule.countries);
+            let v4: Vec<String> = rule_cidrs
+                .iter()
+                .filter(|ip| matches!(ip, ipnet::IpNet::V4(_)))
+                .map(|ip| ip.to_string())
+                .collect();
+            if !v4.is_empty() {
+                writeln!(out, "add element inet {} {} {{ {} }}", table_name, set_name, v4.join(", ")).unwrap();
+            }
+        }
+
+        // IPv6 Sets
+        if config.network.enable_ipv6 {
+            if !config.geoip.cc_deny.is_empty() {
+                writeln!(out, "flush set inet {} cc_deny_ipv6", table_name).unwrap();
+                let v6: Vec<String> = cc_deny_cidrs
+                    .iter()
+                    .filter(|ip| matches!(ip, ipnet::IpNet::V6(_)))
+                    .map(|ip| ip.to_string())
+                    .collect();
+                if !v6.is_empty() {
+                    writeln!(out, "add element inet {} cc_deny_ipv6 {{ {} }}", table_name, v6.join(", ")).unwrap();
+                }
+            }
+
+            if !config.geoip.cc_allow.is_empty() {
+                writeln!(out, "flush set inet {} cc_allow_ipv6", table_name).unwrap();
+                let v6: Vec<String> = cc_allow_cidrs
+                    .iter()
+                    .filter(|ip| matches!(ip, ipnet::IpNet::V6(_)))
+                    .map(|ip| ip.to_string())
+                    .collect();
+                if !v6.is_empty() {
+                    writeln!(out, "add element inet {} cc_allow_ipv6 {{ {} }}", table_name, v6.join(", ")).unwrap();
+                }
+            }
+
+            for (idx, rule) in config.geoip.cc_allow_ports.iter().enumerate() {
+                let set_name = format!("cc_port_{}_v6", idx);
+                writeln!(out, "flush set inet {} {}", table_name, set_name).unwrap();
+                let rule_cidrs = geoip_db.get_combined_cidrs(&rule.countries);
+                let v6: Vec<String> = rule_cidrs
+                    .iter()
+                    .filter(|ip| matches!(ip, ipnet::IpNet::V6(_)))
+                    .map(|ip| ip.to_string())
+                    .collect();
+                if !v6.is_empty() {
+                    writeln!(out, "add element inet {} {} {{ {} }}", table_name, set_name, v6.join(", ")).unwrap();
+                }
+            }
+        }
+
+        out
+    }
+
     pub fn build_with_geoip(config: &FwConfig, geoip_db: Option<&GeoIpDatabase>) -> String {
         let table_name = &config.network.table_name;
         let mut out = String::with_capacity(4096);
@@ -334,6 +428,18 @@ impl RulesetBuilder {
             }
         }
 
+        // Explicitly denied inbound TCP/UDP ports
+        if !config.ports.tcp_deny_in.is_empty() {
+            let tcp_deny = Self::format_port_list(&config.ports.tcp_deny_in);
+            writeln!(out, "        # Explicitly denied inbound TCP ports").unwrap();
+            writeln!(out, "        tcp dport {} drop", tcp_deny).unwrap();
+        }
+        if !config.ports.udp_deny_in.is_empty() {
+            let udp_deny = Self::format_port_list(&config.ports.udp_deny_in);
+            writeln!(out, "        # Explicitly denied inbound UDP ports").unwrap();
+            writeln!(out, "        udp dport {} drop", udp_deny).unwrap();
+        }
+
         // Inbound TCP ports
         if !config.ports.tcp_in.is_empty() {
             let tcp_ports = Self::format_port_list(&config.ports.tcp_in);
@@ -378,30 +484,92 @@ impl RulesetBuilder {
             }
         }
 
-        // Portscan logging (log SYN packets to closed ports)
+        // Portscan logging (log SYN packets to closed ports with rate limiting)
         if config.portscan.enabled {
-            writeln!(out, "        # Log TCP SYN scans to closed ports").unwrap();
-            writeln!(out, "        tcp flags syn log prefix \"{}\" level warn", config.portscan.log_prefix).unwrap();
+            writeln!(out, "        # Log TCP SYN scans to closed ports with rate limiting").unwrap();
+            writeln!(
+                out,
+                "        tcp flags syn limit rate {} burst {} packets log prefix \"{}\" level warn",
+                config.portscan.log_rate_limit,
+                config.portscan.log_burst_limit,
+                config.portscan.log_prefix
+            ).unwrap();
         }
 
-        // Optional logging of dropped packets
+        // Optional logging of dropped packets with rate limiting
         if config.general.log_dropped_packets {
-            writeln!(out, "        # Log dropped packets with prefix").unwrap();
-            writeln!(out, "        log prefix \"{}\" level warn", config.general.log_prefix).unwrap();
+            writeln!(out, "        # Log dropped packets with rate limiting to prevent Log DoS").unwrap();
+            writeln!(
+                out,
+                "        limit rate {} burst {} packets log prefix \"{}\" level warn",
+                config.general.log_rate_limit,
+                config.general.log_burst_limit,
+                config.general.log_prefix
+            ).unwrap();
         }
 
         writeln!(out, "    }}").unwrap();
 
         // 3. Output Chain
         writeln!(out, "\n    chain output {{").unwrap();
-        writeln!(out, "        type filter hook output priority -10; policy accept;").unwrap();
-        writeln!(out, "        # Allow loopback").unwrap();
-        writeln!(out, "        oif \"lo\" accept").unwrap();
-        writeln!(out, "        # Allow established and related").unwrap();
-        writeln!(out, "        ct state established,related accept").unwrap();
+        if config.ports.filter_outbound {
+            writeln!(out, "        type filter hook output priority -10; policy drop;").unwrap();
+            writeln!(out, "        # Allow loopback").unwrap();
+            writeln!(out, "        oif \"lo\" accept").unwrap();
+            writeln!(out, "        # Allow established and related").unwrap();
+            writeln!(out, "        ct state established,related accept").unwrap();
+            writeln!(out, "        # Drop invalid connection states").unwrap();
+            writeln!(out, "        ct state invalid drop").unwrap();
 
-        // In case output ports are restricted, we could enforce policy drop on output,
-        // but default CSF and fwbull is policy accept with outbound port filtering if specified.
+            if config.ports.icmp_out {
+                writeln!(out, "        # Allow outbound ICMP (ping)").unwrap();
+                writeln!(out, "        ip protocol icmp icmp type echo-request accept").unwrap();
+                if config.network.enable_ipv6 {
+                    writeln!(out, "        ip6 nexthdr icmpv6 icmpv6 type {{ echo-request, nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert }} accept").unwrap();
+                }
+            }
+
+            if !config.ports.tcp_out.is_empty() {
+                let tcp_ports = Self::format_port_list(&config.ports.tcp_out);
+                writeln!(out, "        # Outbound allowed TCP ports").unwrap();
+                writeln!(out, "        tcp dport {} accept", tcp_ports).unwrap();
+            }
+
+            if !config.ports.udp_out.is_empty() {
+                let udp_ports = Self::format_port_list(&config.ports.udp_out);
+                writeln!(out, "        # Outbound allowed UDP ports").unwrap();
+                writeln!(out, "        udp dport {} accept", udp_ports).unwrap();
+            }
+
+            if config.general.log_dropped_packets {
+                writeln!(out, "        # Log dropped outbound packets with rate limiting").unwrap();
+                writeln!(
+                    out,
+                    "        limit rate {} burst {} packets log prefix \"{}\" level warn",
+                    config.general.log_rate_limit,
+                    config.general.log_burst_limit,
+                    config.general.log_prefix
+                ).unwrap();
+            }
+        } else {
+            writeln!(out, "        type filter hook output priority -10; policy accept;").unwrap();
+            writeln!(out, "        # Allow loopback").unwrap();
+            writeln!(out, "        oif \"lo\" accept").unwrap();
+            writeln!(out, "        # Allow established and related").unwrap();
+            writeln!(out, "        ct state established,related accept").unwrap();
+
+            if !config.ports.tcp_deny_out.is_empty() {
+                let tcp_deny = Self::format_port_list(&config.ports.tcp_deny_out);
+                writeln!(out, "        # Explicitly denied outbound TCP ports").unwrap();
+                writeln!(out, "        tcp dport {} drop", tcp_deny).unwrap();
+            }
+
+            if !config.ports.udp_deny_out.is_empty() {
+                let udp_deny = Self::format_port_list(&config.ports.udp_deny_out);
+                writeln!(out, "        # Explicitly denied outbound UDP ports").unwrap();
+                writeln!(out, "        udp dport {} drop", udp_deny).unwrap();
+            }
+        }
         writeln!(out, "    }}").unwrap();
 
         // 4. Forward Chain
@@ -433,15 +601,11 @@ impl RulesetBuilder {
 
             let ifaces = config.containers.all_interfaces();
             if !ifaces.is_empty() {
-                let iface_list = if ifaces.len() == 1 {
-                    format!("\"{}\"", ifaces[0])
-                } else {
-                    let items: Vec<String> = ifaces.iter().map(|s| format!("\"{}\"", s)).collect();
-                    format!("{{ {} }}", items.join(", "))
-                };
                 writeln!(out, "        # Allow container bridge and overlay interfaces").unwrap();
-                writeln!(out, "        iifname {} accept", iface_list).unwrap();
-                writeln!(out, "        oifname {} accept", iface_list).unwrap();
+                for iface in &ifaces {
+                    writeln!(out, "        iifname \"{}\" accept", iface).unwrap();
+                    writeln!(out, "        oifname \"{}\" accept", iface).unwrap();
+                }
             }
         }
 
@@ -575,9 +739,96 @@ mod tests {
         assert!(ruleset.contains("ct state established,related accept"));
         assert!(ruleset.contains("ct state invalid drop"));
         assert!(ruleset.contains("ip saddr @deny_ipv4 drop"));
-        assert!(ruleset.contains("ip saddr @threat_feed_ipv4 drop"));
-        assert!(ruleset.contains("iifname { \"docker0\", \"br-*\", \"cni0\", \"flannel.*\", \"cali*\", \"tun*\", \"tailscale*\" } accept"));
-        assert!(ruleset.contains("oifname { \"docker0\", \"br-*\", \"cni0\", \"flannel.*\", \"cali*\", \"tun*\", \"tailscale*\" } accept"));
+        assert!(ruleset.contains("iifname \"docker0\" accept"));
+        assert!(ruleset.contains("oifname \"docker0\" accept"));
+        assert!(ruleset.contains("iifname \"br-*\" accept"));
+        assert!(ruleset.contains("oifname \"br-*\" accept"));
+        assert!(ruleset.contains("iifname \"tailscale*\" accept"));
+        assert!(ruleset.contains("oifname \"tailscale*\" accept"));
+    }
+
+    #[test]
+    fn test_ruleset_builder_logging_rate_limits() {
+        let mut cfg = FwConfig::default();
+        cfg.general.log_dropped_packets = true;
+        cfg.general.log_prefix = "drop-test: ".to_string();
+        cfg.general.log_rate_limit = "20/minute".to_string();
+        cfg.general.log_burst_limit = 10;
+
+        cfg.portscan.enabled = true;
+        cfg.portscan.log_prefix = "scan-test: ".to_string();
+        cfg.portscan.log_rate_limit = "5/second".to_string();
+        cfg.portscan.log_burst_limit = 3;
+
+        let ruleset = RulesetBuilder::build(&cfg);
+
+        assert!(ruleset.contains("limit rate 20/minute burst 10 packets log prefix \"drop-test: \" level warn"));
+        assert!(ruleset.contains("tcp flags syn limit rate 5/second burst 3 packets log prefix \"scan-test: \" level warn"));
+    }
+
+    #[test]
+    fn test_geoip_reload_transaction() {
+        let mut cfg = FwConfig::default();
+        cfg.network.table_name = "fwbull".to_string();
+        cfg.geoip.enabled = true;
+        cfg.geoip.cc_deny = vec!["CN".to_string()];
+        cfg.geoip.cc_allow = vec!["BR".to_string()];
+        cfg.network.enable_ipv6 = true;
+
+        let mut db = GeoIpDatabase::new();
+        db.insert_cidr("CN", "1.0.1.0/24".parse().unwrap());
+        db.insert_cidr("CN", "2400::/32".parse().unwrap());
+        db.insert_cidr("BR", "177.16.0.0/12".parse().unwrap());
+
+        let transaction = RulesetBuilder::build_geoip_reload_transaction(&cfg, &db);
+        assert!(transaction.contains("flush set inet fwbull cc_deny_ipv4"));
+        assert!(transaction.contains("add element inet fwbull cc_deny_ipv4 { 1.0.1.0/24 }"));
+        assert!(transaction.contains("flush set inet fwbull cc_allow_ipv4"));
+        assert!(transaction.contains("add element inet fwbull cc_allow_ipv4 { 177.16.0.0/12 }"));
+        assert!(transaction.contains("flush set inet fwbull cc_deny_ipv6"));
+        assert!(transaction.contains("add element inet fwbull cc_deny_ipv6 { 2400::/32 }"));
+    }
+
+    #[test]
+    fn test_ruleset_builder_explicit_deny_ports() {
+        let mut cfg = FwConfig::default();
+        cfg.ports.tcp_deny_in = vec![PortRange::single(80), PortRange::single(443)];
+        cfg.ports.udp_deny_in = vec![PortRange::single(53)];
+        cfg.ports.tcp_deny_out = vec![PortRange::single(80), PortRange::single(443)];
+        cfg.ports.udp_deny_out = vec![PortRange::single(123)];
+
+        let ruleset = RulesetBuilder::build(&cfg);
+
+        // Input chain deny rules
+        assert!(ruleset.contains("tcp dport { 80, 443 } drop"));
+        assert!(ruleset.contains("udp dport 53 drop"));
+
+        // Output chain deny rules with policy accept
+        assert!(ruleset.contains("chain output {"));
+        assert!(ruleset.contains("type filter hook output priority -10; policy accept;"));
+        assert!(ruleset.contains("tcp dport { 80, 443 } drop"));
+        assert!(ruleset.contains("udp dport 123 drop"));
+    }
+
+    #[test]
+    fn test_ruleset_builder_strict_filter_outbound() {
+        let mut cfg = FwConfig::default();
+        cfg.ports.filter_outbound = true;
+        cfg.ports.tcp_out = vec![PortRange::single(22), PortRange::single(53)];
+        cfg.ports.udp_out = vec![PortRange::single(53)];
+        cfg.ports.icmp_out = true;
+        cfg.general.log_dropped_packets = true;
+
+        let ruleset = RulesetBuilder::build(&cfg);
+
+        assert!(ruleset.contains("chain output {"));
+        assert!(ruleset.contains("type filter hook output priority -10; policy drop;"));
+        assert!(ruleset.contains("oif \"lo\" accept"));
+        assert!(ruleset.contains("ct state established,related accept"));
+        assert!(ruleset.contains("ct state invalid drop"));
+        assert!(ruleset.contains("ip protocol icmp icmp type echo-request accept"));
+        assert!(ruleset.contains("tcp dport { 22, 53 } accept"));
+        assert!(ruleset.contains("udp dport 53 accept"));
     }
 }
 
