@@ -3,13 +3,24 @@ set -e
 
 if [ "$1" = "remove" ] || [ "$1" = "upgrade" ]; then
     if [ -d /run/systemd/system ]; then
-        systemctl daemon-reload || true
+        systemctl daemon-reload 2>/dev/null || true
     fi
 elif [ "$1" = "purge" ]; then
-    rm -rf /var/lib/fwbull /var/log/fwbull /run/fwbull 2>/dev/null || true
     if [ -d /run/systemd/system ]; then
-        systemctl daemon-reload || true
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            deb-systemd-helper purge fwbull.service fwbull-api.service 2>/dev/null || true
+            deb-systemd-helper unmask fwbull.service fwbull-api.service 2>/dev/null || true
+        fi
+        systemctl daemon-reload 2>/dev/null || true
+        systemctl reset-failed 2>/dev/null || true
     fi
+    rm -rf /etc/fwbull /var/lib/fwbull /var/log/fwbull /run/fwbull 2>/dev/null || true
+    # Remove backwards compatibility symlinks if they exist and point to fwbull
+    for link in /usr/local/sbin/fwbull /usr/local/sbin/fwbulltop /usr/local/sbin/fwbull-api; do
+        if [ -L "$link" ]; then
+            rm -f "$link" 2>/dev/null || true
+        fi
+    done
 fi
 
 exit 0

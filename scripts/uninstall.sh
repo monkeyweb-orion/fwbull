@@ -55,18 +55,22 @@ if [[ $EUID -ne 0 ]]; then
    exit 1
 fi
 
-# 2. Stop and Disable Systemd Service
+# 2. Stop and Disable Systemd Services
 if command -v systemctl &>/dev/null; then
-    if systemctl is-active --quiet fwbull 2>/dev/null || systemctl is-enabled --quiet fwbull 2>/dev/null; then
-        echo "[*] Stopping and disabling fwbull systemd service..."
-        systemctl disable --now fwbull 2>/dev/null || true
-        echo "[+] Service stopped and disabled."
-    fi
+    for svc in fwbull.service fwbull-api.service; do
+        if systemctl is-active --quiet "$svc" 2>/dev/null || systemctl is-enabled --quiet "$svc" 2>/dev/null; then
+            echo "[*] Stopping and disabling $svc..."
+            systemctl disable --now "$svc" 2>/dev/null || true
+            echo "[+] $svc stopped and disabled."
+        fi
+    done
 fi
 
 # 3. Stop Firewall and Flush Ruleset
 echo "[*] Flushing firewall rules and removing nftables table..."
-if [[ -x /usr/local/sbin/fwbull ]]; then
+if [[ -x /usr/sbin/fwbull ]]; then
+    /usr/sbin/fwbull stop 2>/dev/null || true
+elif [[ -x /usr/local/sbin/fwbull ]]; then
     /usr/local/sbin/fwbull stop 2>/dev/null || true
 elif command -v fwbull &>/dev/null; then
     fwbull stop 2>/dev/null || true
@@ -77,28 +81,29 @@ if command -v nft &>/dev/null; then
 fi
 echo "[+] Firewall rules flushed."
 
-# 4. Remove Systemd Service Unit
-if [[ -f /etc/systemd/system/fwbull.service ]]; then
-    echo "[*] Removing /etc/systemd/system/fwbull.service..."
-    rm -f /etc/systemd/system/fwbull.service
-    if command -v systemctl &>/dev/null; then
-        systemctl daemon-reload 2>/dev/null || true
-        systemctl reset-failed 2>/dev/null || true
+# 4. Remove Systemd Service Units
+for unit in /etc/systemd/system/fwbull.service /etc/systemd/system/fwbull-api.service; do
+    if [[ -f "$unit" ]]; then
+        echo "[*] Removing $unit..."
+        rm -f "$unit"
     fi
-    echo "[+] Systemd unit removed."
+done
+
+if command -v systemctl &>/dev/null; then
+    systemctl daemon-reload 2>/dev/null || true
+    systemctl reset-failed 2>/dev/null || true
+    echo "[+] Systemd units reloaded."
 fi
 
-# 5. Remove Binaries
-if [[ -f /usr/local/sbin/fwbull ]]; then
-    echo "[*] Removing binary /usr/local/sbin/fwbull..."
-    rm -f /usr/local/sbin/fwbull
-    echo "[+] Binary removed."
-fi
-if [[ -f /usr/local/sbin/fwbulltop ]]; then
-    echo "[*] Removing binary /usr/local/sbin/fwbulltop..."
-    rm -f /usr/local/sbin/fwbulltop
-    echo "[+] fwbulltop removed."
-fi
+# 5. Remove Binaries and Symlinks
+for bin in /usr/sbin/fwbull /usr/sbin/fwbulltop /usr/sbin/fwbull-api \
+           /usr/local/sbin/fwbull /usr/local/sbin/fwbulltop /usr/local/sbin/fwbull-api; do
+    if [[ -f "$bin" || -L "$bin" ]]; then
+        echo "[*] Removing $bin..."
+        rm -f "$bin"
+    fi
+done
+echo "[+] Binaries removed."
 
 # 6. Remove Shell Completions
 echo "[*] Removing shell autocompletions..."
@@ -117,18 +122,18 @@ if command -v mandb &>/dev/null; then
 fi
 echo "[+] Man pages removed."
 
-# 8. Handle Configuration and Runtime Data
+# 8. Handle Configuration, Runtime, and Log Data
 if [[ "$PURGE" == true ]]; then
-    echo "[*] Purging configuration (/etc/fwbull) and data (/var/lib/fwbull)..."
-    rm -rf /etc/fwbull /var/lib/fwbull
+    echo "[*] Purging configuration (/etc/fwbull), logs (/var/log/fwbull), and data (/var/lib/fwbull, /run/fwbull)..."
+    rm -rf /etc/fwbull /var/lib/fwbull /var/log/fwbull /run/fwbull
     echo "[+] Configuration and data purged."
 else
     if [[ "$ASSUME_YES" == false && -t 0 ]]; then
         echo ""
         read -r -p "Do you want to delete configuration (/etc/fwbull) and data (/var/lib/fwbull)? [y/N]: " CONFIRM_PURGE || CONFIRM_PURGE="n"
         if [[ "$CONFIRM_PURGE" =~ ^[Yy]$ ]]; then
-            echo "[*] Removing /etc/fwbull and /var/lib/fwbull..."
-            rm -rf /etc/fwbull /var/lib/fwbull
+            echo "[*] Removing /etc/fwbull, /var/log/fwbull, and /var/lib/fwbull..."
+            rm -rf /etc/fwbull /var/lib/fwbull /var/log/fwbull /run/fwbull
             echo "[+] Configuration and data removed."
         else
             echo "[i] Configuration (/etc/fwbull) and data (/var/lib/fwbull) preserved."

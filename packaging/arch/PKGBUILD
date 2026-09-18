@@ -25,8 +25,16 @@ check() {
 package() {
     cd "$pkgname-$pkgver"
     install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
-    install -Dm644 "fwbull.toml" "$pkgdir/etc/fwbull/fwbull.toml"
+    install -Dm755 "target/release/fwbulltop" "$pkgdir/usr/bin/fwbulltop"
+    install -Dm755 "target/release/fwbull-api" "$pkgdir/usr/bin/fwbull-api"
+    
+    install -Dm600 "fwbull.toml" "$pkgdir/etc/fwbull/fwbull.toml"
     install -Dm644 "systemd/fwbull.service" "$pkgdir/usr/lib/systemd/system/fwbull.service"
+    install -Dm644 "systemd/fwbull-api.service" "$pkgdir/usr/lib/systemd/system/fwbull-api.service"
+    
+    # State and log directories
+    install -d -m 0700 "$pkgdir/var/lib/fwbull"
+    install -d -m 0700 "$pkgdir/var/log/fwbull"
     
     # Manpages
     install -Dm644 "man/fwbull.8" "$pkgdir/usr/share/man/man8/fwbull.8"

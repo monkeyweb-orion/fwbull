@@ -6,12 +6,14 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/fwbull daemon
-ExecReload=/usr/local/sbin/fwbull restart
-ExecStop=/usr/local/sbin/fwbull stop
+ExecStart=/usr/sbin/fwbull daemon
+ExecReload=/usr/sbin/fwbull restart
+ExecStop=/usr/sbin/fwbull stop
 Restart=always
 RestartSec=5s
 LimitNOFILE=65535
+RuntimeDirectory=fwbull
+RuntimeDirectoryMode=0755
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
 
 [Install]

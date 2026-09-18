@@ -8,8 +8,24 @@ if [ "$1" = "configure" ]; then
         chmod 600 /etc/fwbull/fwbull.toml 2>/dev/null || true
     fi
 
+    # Create symlinks in /usr/local/sbin for backwards compatibility if needed
+    if [ -d /usr/local/sbin ] && [ -x /usr/sbin/fwbull ]; then
+        ln -sf /usr/sbin/fwbull /usr/local/sbin/fwbull 2>/dev/null || true
+        [ -x /usr/sbin/fwbulltop ] && ln -sf /usr/sbin/fwbulltop /usr/local/sbin/fwbulltop 2>/dev/null || true
+        [ -x /usr/sbin/fwbull-api ] && ln -sf /usr/sbin/fwbull-api /usr/local/sbin/fwbull-api 2>/dev/null || true
+    fi
+
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            deb-systemd-helper enable fwbull.service || true
+            deb-systemd-helper update-state fwbull.service || true
+        elif command -v systemctl >/dev/null 2>&1; then
+            systemctl enable fwbull.service || true
+        fi
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl restart fwbull.service 2>/dev/null || systemctl start fwbull.service 2>/dev/null || true
+        fi
     fi
 fi
 

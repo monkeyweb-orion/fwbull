@@ -20,6 +20,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_SRC="$SCRIPT_DIR/target/release/fwbull"
 TOP_BIN_SRC="$SCRIPT_DIR/target/release/fwbulltop"
+API_BIN_SRC="$SCRIPT_DIR/target/release/fwbull-api"
 
 if [[ -f "$BIN_SRC" ]]; then
     echo "[*] Using existing pre-built release binary at $BIN_SRC..."
@@ -36,26 +37,39 @@ elif [[ -f "$SCRIPT_DIR/Cargo.toml" ]]; then
 elif [[ -f "./fwbull" ]]; then
     BIN_SRC="./fwbull"
     TOP_BIN_SRC="./fwbulltop"
+    API_BIN_SRC="./fwbull-api"
 else
     echo "[-] Error: no binary or source tree found." >&2
     exit 1
 fi
 
-# 4. Install Binaries
-echo "[*] Installing binary to /usr/local/sbin/fwbull..."
-install -m 0755 "$BIN_SRC" /usr/local/sbin/fwbull
+# 4. Install Binaries to /usr/sbin and symlink in /usr/local/sbin
+echo "[*] Installing binary to /usr/sbin/fwbull..."
+mkdir -p /usr/sbin /usr/local/sbin
+install -m 0755 "$BIN_SRC" /usr/sbin/fwbull
+ln -sf /usr/sbin/fwbull /usr/local/sbin/fwbull
 
 if [[ -f "$TOP_BIN_SRC" ]]; then
-    echo "[*] Installing monitor to /usr/local/sbin/fwbulltop..."
-    install -m 0755 "$TOP_BIN_SRC" /usr/local/sbin/fwbulltop
+    echo "[*] Installing monitor to /usr/sbin/fwbulltop..."
+    install -m 0755 "$TOP_BIN_SRC" /usr/sbin/fwbulltop
+    ln -sf /usr/sbin/fwbulltop /usr/local/sbin/fwbulltop
 fi
 
-# 5. Setup Configuration Directory
-echo "[*] Setting up /etc/fwbull/..."
-mkdir -p /etc/fwbull
+if [[ -f "$API_BIN_SRC" ]]; then
+    echo "[*] Installing REST API gateway to /usr/sbin/fwbull-api..."
+    install -m 0755 "$API_BIN_SRC" /usr/sbin/fwbull-api
+    ln -sf /usr/sbin/fwbull-api /usr/local/sbin/fwbull-api
+fi
+
+# 5. Setup Configuration and Data Directories
+echo "[*] Setting up /etc/fwbull/, /var/lib/fwbull/ and /var/log/fwbull/..."
+mkdir -p /etc/fwbull /var/lib/fwbull /var/log/fwbull
+chmod 700 /etc/fwbull /var/lib/fwbull /var/log/fwbull 2>/dev/null || true
+
 if [[ ! -f /etc/fwbull/fwbull.toml ]]; then
     if [[ -f "$SCRIPT_DIR/fwbull.toml" ]]; then
         cp "$SCRIPT_DIR/fwbull.toml" /etc/fwbull/fwbull.toml
+        chmod 600 /etc/fwbull/fwbull.toml 2>/dev/null || true
         echo "[+] Created default config at /etc/fwbull/fwbull.toml"
     fi
 fi
@@ -63,20 +77,20 @@ fi
 # 6. Install Shell Completions
 echo "[*] Installing shell autocompletions..."
 if [[ -d /usr/share/bash-completion/completions ]]; then
-    /usr/local/sbin/fwbull completions bash > /usr/share/bash-completion/completions/fwbull 2>/dev/null || true
+    /usr/sbin/fwbull completions bash > /usr/share/bash-completion/completions/fwbull 2>/dev/null || true
     echo "[+] Bash completions installed."
 fi
 
 if [[ -d /usr/share/zsh/site-functions ]]; then
-    /usr/local/sbin/fwbull completions zsh > /usr/share/zsh/site-functions/_fwbull 2>/dev/null || true
+    /usr/sbin/fwbull completions zsh > /usr/share/zsh/site-functions/_fwbull 2>/dev/null || true
     echo "[+] Zsh completions installed."
 elif [[ -d /usr/local/share/zsh/site-functions ]]; then
-    /usr/local/sbin/fwbull completions zsh > /usr/local/share/zsh/site-functions/_fwbull 2>/dev/null || true
+    /usr/sbin/fwbull completions zsh > /usr/local/share/zsh/site-functions/_fwbull 2>/dev/null || true
     echo "[+] Zsh completions installed."
 fi
 
 if [[ -d /usr/share/fish/vendor_completions.d ]]; then
-    /usr/local/sbin/fwbull completions fish > /usr/share/fish/vendor_completions.d/fwbull.fish 2>/dev/null || true
+    /usr/sbin/fwbull completions fish > /usr/share/fish/vendor_completions.d/fwbull.fish 2>/dev/null || true
     echo "[+] Fish completions installed."
 fi
 
@@ -94,13 +108,24 @@ if command -v mandb &>/dev/null; then
 fi
 echo "[+] Man pages installed."
 
-# 8. Install Systemd Service
+# 8. Install and Enable Systemd Service
 if [[ -d /etc/systemd/system ]]; then
     echo "[*] Installing systemd service..."
     cp "$SCRIPT_DIR/systemd/fwbull.service" /etc/systemd/system/fwbull.service
-    systemctl daemon-reload
-    echo "[+] fwbull.service installed."
-    echo "[+] Enable and start with: systemctl enable --now fwbull"
+    if [[ -f "$SCRIPT_DIR/systemd/fwbull-api.service" ]]; then
+        cp "$SCRIPT_DIR/systemd/fwbull-api.service" /etc/systemd/system/fwbull-api.service
+    fi
+    if command -v systemctl &>/dev/null; then
+        systemctl daemon-reload
+        if [[ -d /run/systemd/system ]]; then
+            echo "[*] Enabling and starting fwbull.service..."
+            systemctl enable --now fwbull.service || true
+            echo "[+] fwbull.service enabled and active."
+        else
+            echo "[+] fwbull.service installed."
+            echo "[+] Enable and start with: systemctl enable --now fwbull"
+        fi
+    fi
 fi
 
 echo "========================================="

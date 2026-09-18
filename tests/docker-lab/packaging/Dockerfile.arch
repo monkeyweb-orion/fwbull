@@ -1,0 +1,37 @@
+FROM archlinux:latest
+
+RUN pacman -Syu --noconfirm && \
+    pacman -S --noconfirm \
+    base-devel \
+    nftables \
+    systemd \
+    bash \
+    procps-ng \
+    ca-certificates \
+    git \
+    sudo \
+    && pacman -Scc --noconfirm
+
+# Create a non-root build user for makepkg
+RUN useradd -m -G wheel builduser && \
+    echo "%wheel ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+
+WORKDIR /test
+COPY . /test/
+RUN chown -R builduser:builduser /test
+
+USER builduser
+
+# 1. Test installation via scripts/install.sh
+RUN sudo bash /test/scripts/install.sh
+
+# 2. Verify executable paths
+RUN test -x /usr/sbin/fwbull && \
+    test -x /usr/bin/fwbull && \
+    /usr/sbin/fwbull --version && \
+    /usr/sbin/fwbull audit
+
+# 3. Verify systemd unit files
+RUN grep "ExecStart=/usr/sbin/fwbull daemon" /etc/systemd/system/fwbull.service
+
+CMD ["/usr/sbin/fwbull", "--version"]

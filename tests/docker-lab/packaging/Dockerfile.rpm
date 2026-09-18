@@ -1,0 +1,40 @@
+FROM fedora:latest
+
+RUN dnf install -y \
+    nftables \
+    systemd \
+    rpm-build \
+    bash \
+    procps-ng \
+    ca-certificates \
+    && dnf clean all
+
+WORKDIR /test
+
+COPY . /test/
+
+# 1. Test installation via scripts/install.sh (or rpm if available)
+RUN if ls /test/target/generate-rpm/*.rpm 1> /dev/null 2>&1; then \
+        echo "Installing RPM package..." && \
+        rpm -ivh /test/target/generate-rpm/*.rpm ; \
+    else \
+        echo "Testing install.sh..." && \
+        bash /test/scripts/install.sh ; \
+    fi
+
+# 2. Verify executable path and commands
+RUN test -x /usr/sbin/fwbull && \
+    test -x /usr/local/sbin/fwbull && \
+    /usr/sbin/fwbull --version && \
+    /usr/sbin/fwbull audit
+
+# 3. Verify systemd unit files and paths
+RUN grep "ExecStart=/usr/sbin/fwbull daemon" /etc/systemd/system/fwbull.service || \
+    grep "ExecStart=/usr/sbin/fwbull daemon" /usr/lib/systemd/system/fwbull.service
+
+# 4. Verify config file permissions
+RUN test -f /etc/fwbull/fwbull.toml && \
+    test -d /var/lib/fwbull && \
+    test -d /var/log/fwbull
+
+CMD ["/usr/sbin/fwbull", "--version"]
