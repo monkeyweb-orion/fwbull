@@ -164,17 +164,21 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn handle_connection(mut stream: tokio::net::TcpStream, state: AppState) {
+    const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
     let mut buffer = [0u8; 8192];
-    let bytes_read = match stream.read(&mut buffer).await {
-        Ok(n) if n > 0 => n,
+    let bytes_read = match tokio::time::timeout(SOCKET_TIMEOUT, stream.read(&mut buffer)).await {
+        Ok(Ok(n)) if n > 0 => n,
         _ => return,
     };
 
     let raw_request = String::from_utf8_lossy(&buffer[..bytes_read]);
     let response = process_http_request(&raw_request, &state).await;
 
-    let _ = stream.write_all(&response).await;
-    let _ = stream.flush().await;
+    let write_fut = async {
+        stream.write_all(&response).await?;
+        stream.flush().await
+    };
+    let _ = tokio::time::timeout(SOCKET_TIMEOUT, write_fut).await;
 }
 
 async fn process_http_request(raw_request: &str, state: &AppState) -> Vec<u8> {

@@ -12,4 +12,6 @@ pub mod metrics;
 pub mod threat_intel;
 pub mod edge;
 pub mod api;
+pub mod process_monitor;
+pub mod daemon;
 

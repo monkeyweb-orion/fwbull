@@ -1,6 +1,8 @@
 pub mod completions;
 pub mod csf_importer;
 pub mod geoip;
+pub mod handlers;
+pub mod threat;
 #[cfg(feature = "tui")]
 pub mod tui;
 
@@ -58,6 +60,25 @@ pub enum Commands {
     Restart,
     /// Display active status and ruleset summary
     Status,
+    /// Display active nftables table and ruleset loaded in the Linux kernel
+    #[command(alias = "rules", alias = "show")]
+    Ruleset {
+        /// Format output as structured JSON
+        #[arg(short = 'j', long)]
+        json: bool,
+
+        /// Filter output to a specific chain (e.g. input, prerouting, forward, output)
+        #[arg(short = 'c', long)]
+        chain: Option<String>,
+
+        /// Omit packet and byte counters from output
+        #[arg(long, alias = "stateless")]
+        no_counters: bool,
+
+        /// Preview the generated ruleset from configuration rather than the live kernel table
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// List active elements in allow and deny sets
     List,
     /// Audit listening ports & processes vs firewall rules coverage
@@ -101,6 +122,19 @@ pub enum Commands {
         #[command(subcommand)]
         subcommand: GeoipCommands,
     },
+    /// Threat Intelligence feeds, dynamic blocklists, and cache management
+    Threat {
+        #[command(subcommand)]
+        subcommand: ThreatCommands,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum ThreatCommands {
+    /// Inspect Threat Intelligence status, configured feeds, and cache state
+    Status,
+    /// Force immediate synchronization of threat intelligence blocklist feeds
+    Sync,
 }
 
 #[derive(Subcommand, Debug, Clone)]
@@ -136,3 +170,4 @@ pub enum ClusterCommands {
     /// Verify rule parity and configuration checksum against cluster peers
     VerifyParity,
 }
+

@@ -3,10 +3,109 @@ use crate::config::ThreatIntelConfig;
 use crate::firewall::backend::FirewallBackend;
 use crate::metrics::MetricsRegistry;
 use ipnet::IpNet;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tracing::{error, info, warn};
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ThreatIntelStatus {
+    pub enabled: bool,
+    pub sync_interval_secs: u64,
+    pub cache_path: String,
+    pub cache_exists: bool,
+    pub cache_size_bytes: u64,
+    pub cache_updated_at: Option<u64>,
+    pub cached_v4_count: usize,
+    pub cached_v6_count: usize,
+    pub active_feeds_count: usize,
+    pub total_feeds_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct ThreatCache;
+
+impl ThreatCache {
+    /// Load subnets from local disk cache if available.
+    pub fn load_from_cache(path: &Path) -> anyhow::Result<(Vec<IpNet>, Vec<IpNet>, u64)> {
+        if !path.exists() {
+            anyhow::bail!("Cache file does not exist: {}", path.display());
+        }
+
+        let file = File::open(path)?;
+        let reader = BufReader::new(file);
+        let mut v4_list = Vec::new();
+        let mut v6_list = Vec::new();
+        let mut timestamp = 0u64;
+
+        for line in reader.lines() {
+            let line = line?;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+
+            if trimmed.starts_with("#") {
+                // Parse header: # fwbull-threat-cache-v1 | <timestamp>
+                if let Some(rest) = trimmed.strip_prefix("# fwbull-threat-cache-v1 | ") {
+                    let parts: Vec<&str> = rest.split('|').map(|s| s.trim()).collect();
+                    if let Some(ts_str) = parts.first() {
+                        if let Ok(ts) = ts_str.parse::<u64>() {
+                            timestamp = ts;
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if let Ok(net) = trimmed.parse::<IpNet>() {
+                match net {
+                    IpNet::V4(_) => v4_list.push(net),
+                    IpNet::V6(_) => v6_list.push(net),
+                }
+            }
+        }
+
+        Ok((v4_list, v6_list, timestamp))
+    }
+
+    /// Persist consolidated subnets to disk cache atomically.
+    pub fn save_to_cache(path: &Path, v4_list: &[IpNet], v6_list: &[IpNet]) -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let temp_path = path.with_extension("tmp");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let mut file = File::create(&temp_path)?;
+        writeln!(
+            file,
+            "# fwbull-threat-cache-v1 | {} | v4:{} | v6:{}",
+            now,
+            v4_list.len(),
+            v6_list.len()
+        )?;
+
+        for net in v4_list {
+            writeln!(file, "{}", net)?;
+        }
+        for net in v6_list {
+            writeln!(file, "{}", net)?;
+        }
+
+        file.flush()?;
+        fs::rename(temp_path, path)?;
+        Ok(())
+    }
+}
 
 pub struct FeedSyncWorker<B: FirewallBackend> {
     config: ThreatIntelConfig,
@@ -38,10 +137,44 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
         }
     }
 
+    pub fn cache_path(&self) -> PathBuf {
+        PathBuf::from(self.config.cache_path())
+    }
+
+    /// Perform instant cold-boot load from local cache into nftables in < 10ms.
+    pub async fn load_cache_and_apply(&self) -> anyhow::Result<(usize, usize)> {
+        let cache_path = self.cache_path();
+        if !cache_path.exists() {
+            return Ok((0, 0));
+        }
+
+        info!(
+            "Loading Threat Intelligence subnets from local cache: {}...",
+            cache_path.display()
+        );
+        let (v4_list, v6_list, ts) = ThreatCache::load_from_cache(&cache_path)?;
+        let v4_count = v4_list.len();
+        let v6_count = v6_list.len();
+
+        if v4_count > 0 || v6_count > 0 {
+            self.apply_to_nftables(&v4_list, &v6_list).await?;
+            if let Some(ref m) = self.metrics {
+                m.threat_feed_ips_count.store((v4_count + v6_count) as u64, Ordering::Relaxed);
+            }
+            info!(
+                "Threat Intelligence cold boot loaded {} IPv4 and {} IPv6 subnets from cache (cached timestamp: {})",
+                v4_count, v6_count, ts
+            );
+        }
+
+        Ok((v4_count, v6_count))
+    }
+
     /// Perform a full download and atomic synchronization of all enabled feeds into nftables.
     pub async fn sync_feeds(&self) -> anyhow::Result<(usize, usize)> {
         let mut total_v4: Vec<IpNet> = Vec::new();
         let mut total_v6: Vec<IpNet> = Vec::new();
+        let mut successful_downloads = 0;
 
         for feed in &self.config.feeds {
             if !feed.enabled {
@@ -65,6 +198,7 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
                             }
                             total_v4.extend(v4);
                             total_v6.extend(v6);
+                            successful_downloads += 1;
                         }
                     } else {
                         warn!(
@@ -80,18 +214,39 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
             }
         }
 
-        // Deduplicate subnets
-        total_v4.sort();
-        total_v4.dedup();
-        total_v6.sort();
-        total_v6.dedup();
+        // Deduplicate and aggregate overlapping subnets
+        let total_v4 = IpNet::aggregate(&total_v4);
+        let total_v6 = IpNet::aggregate(&total_v6);
 
         let v4_count = total_v4.len();
         let v6_count = total_v6.len();
 
+        // Circuit Breaker: If no subnets were parsed from any feeds
+        if v4_count == 0 && v6_count == 0 {
+            let cache_path = self.cache_path();
+            if cache_path.exists() {
+                warn!(
+                    "Circuit breaker triggered: No subnets downloaded from feeds, but local cache exists. Preserving active firewall sets."
+                );
+                anyhow::bail!("Circuit breaker active: feeds returned 0 subnets");
+            }
+            if successful_downloads == 0 {
+                warn!("Circuit breaker triggered: All feed downloads failed. Preserving active firewall sets.");
+                anyhow::bail!("All feed downloads failed");
+            }
+        }
+
         // Apply to nftables atomically via script
         if v4_count > 0 || v6_count > 0 {
             self.apply_to_nftables(&total_v4, &total_v6).await?;
+
+            // Persist to local disk cache for instant cold boot on reboot
+            let cache_path = self.cache_path();
+            if let Err(e) = ThreatCache::save_to_cache(&cache_path, &total_v4, &total_v6) {
+                warn!("Failed to save threat intelligence cache to {}: {}", cache_path.display(), e);
+            } else {
+                info!("Saved threat intelligence cache to {}", cache_path.display());
+            }
         }
 
         if let Some(ref m) = self.metrics {
@@ -134,9 +289,14 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
             }
         }
 
-        self.backend.apply_ruleset(&script).await?;
+        let res = self.backend.apply_ruleset(&script).await?;
+        if !res.success {
+            error!("Failed to apply threat intelligence ruleset to nftables:\n{}", res.stderr);
+            anyhow::bail!("nftables error applying threat feed: {}", res.stderr);
+        }
         Ok(())
     }
+
 
     /// Background runner loop.
     pub async fn run(&self, mut shutdown_rx: watch::Receiver<bool>) {
@@ -145,12 +305,20 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
             self.config.sync_interval_secs
         );
 
-        // Run initial sync on startup
+        // Cold boot: immediately load from disk cache first
+        if let Err(e) = self.load_cache_and_apply().await {
+            warn!("Threat intelligence cache cold-boot load warning: {}", e);
+        }
+
+        // Run initial live sync on startup
         if let Err(e) = self.sync_feeds().await {
             warn!("Initial threat intelligence feed sync error: {}", e);
         }
 
         let mut interval = tokio::time::interval(self.config.sync_interval());
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Skip first tick because initial sync just ran above
+        interval.tick().await;
 
         loop {
             tokio::select! {
@@ -160,8 +328,8 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
                         error!("Scheduled threat intelligence feed sync failed: {}", e);
                     }
                 }
-                _ = shutdown_rx.changed() => {
-                    if *shutdown_rx.borrow() {
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
                         info!("Shutting down Threat Intelligence sync worker.");
                         break;
                     }
@@ -170,3 +338,51 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_save_and_load_cache() {
+        let unique_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("fwbull_test_threat_cache_{}.cache", unique_id));
+
+        let v4: Vec<IpNet> = vec![
+            "198.51.100.0/24".parse().unwrap(),
+            "203.0.113.0/24".parse().unwrap(),
+            "192.0.2.1/32".parse().unwrap(),
+        ];
+        let v6: Vec<IpNet> = vec![
+            "2001:db8::/32".parse().unwrap(),
+        ];
+
+        ThreatCache::save_to_cache(&path, &v4, &v6).unwrap();
+
+        let (loaded_v4, loaded_v6, ts) =
+            ThreatCache::load_from_cache(&path).unwrap();
+
+        assert_eq!(loaded_v4.len(), 3);
+        assert_eq!(loaded_v6.len(), 1);
+        assert_eq!(loaded_v4[0], v4[0]);
+        assert_eq!(loaded_v4[1], v4[1]);
+        assert_eq!(loaded_v4[2], v4[2]);
+        assert_eq!(loaded_v6[0], v6[0]);
+        assert!(ts > 0);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_load_nonexistent_cache() {
+        let path = Path::new("/tmp/nonexistent_fwbull_threat_cache_12345.cache");
+        let res = ThreatCache::load_from_cache(path);
+        assert!(res.is_err());
+    }
+}
+
+
+

@@ -157,7 +157,9 @@ impl RulesetBuilder {
         writeln!(out, "    set threat_feed_ipv4 {{").unwrap();
         writeln!(out, "        type ipv4_addr").unwrap();
         writeln!(out, "        flags interval").unwrap();
+        writeln!(out, "        auto-merge").unwrap();
         writeln!(out, "    }}").unwrap();
+
 
         if config.geoip.enabled {
             if !config.geoip.cc_deny.is_empty() {
@@ -227,7 +229,9 @@ impl RulesetBuilder {
             writeln!(out, "    set threat_feed_ipv6 {{").unwrap();
             writeln!(out, "        type ipv6_addr").unwrap();
             writeln!(out, "        flags interval").unwrap();
+            writeln!(out, "        auto-merge").unwrap();
             writeln!(out, "    }}").unwrap();
+
 
             if config.geoip.enabled {
                 if !config.geoip.cc_deny.is_empty() {

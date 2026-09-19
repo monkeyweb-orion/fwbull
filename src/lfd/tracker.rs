@@ -25,8 +25,14 @@ impl FailureTracker {
         }
     }
 
+    pub const CAPACITY_CLEANUP_THRESHOLD: usize = 1000;
+
     /// Record a failure for `ip` and determine if ban threshold is reached.
     pub fn record_failure(&mut self, ip: IpAddr) -> TrackAction {
+        if self.failures.len() >= Self::CAPACITY_CLEANUP_THRESHOLD {
+            self.cleanup_expired();
+        }
+
         let now = Instant::now();
         let cutoff = now.checked_sub(self.window_duration).unwrap_or(now);
 
@@ -45,6 +51,11 @@ impl FailureTracker {
         }
     }
 
+    /// Number of currently tracked unique IP addresses.
+    pub fn tracked_count(&self) -> usize {
+        self.failures.len()
+    }
+
     /// Periodically purge expired IP entries to keep memory footprint minimal (< 1MB)
     pub fn cleanup_expired(&mut self) {
         let now = Instant::now();
@@ -60,6 +71,7 @@ impl FailureTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv4Addr;
     use std::str::FromStr;
 
     #[test]
@@ -73,5 +85,44 @@ mod tests {
 
         // After ban triggered, counter resets
         assert_eq!(tracker.record_failure(ip), TrackAction::UnderThreshold(1, 3));
+    }
+
+    #[test]
+    fn test_failure_tracker_cleanup_expired() {
+        let mut tracker = FailureTracker::new(3, Duration::from_millis(50));
+        let ip1 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let ip2 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+
+        tracker.record_failure(ip1);
+        tracker.record_failure(ip2);
+        assert_eq!(tracker.tracked_count(), 2);
+
+        // Sleep past expiration window
+        std::thread::sleep(Duration::from_millis(60));
+
+        tracker.cleanup_expired();
+        assert_eq!(tracker.tracked_count(), 0);
+    }
+
+    #[test]
+    fn test_failure_tracker_capacity_auto_cleanup() {
+        let mut tracker = FailureTracker::new(3, Duration::from_millis(20));
+
+        // Insert over threshold with rapid expiration
+        for i in 0..1005 {
+            let b3 = (i / 256) as u8;
+            let b4 = (i % 256) as u8;
+            let ip = IpAddr::V4(Ipv4Addr::new(10, 0, b3, b4));
+            tracker.record_failure(ip);
+        }
+
+        std::thread::sleep(Duration::from_millis(30));
+
+        // Recording one more failure triggers automatic capacity cleanup
+        let new_ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1));
+        tracker.record_failure(new_ip);
+
+        // Expired IPs should have been pruned
+        assert!(tracker.tracked_count() < 100);
     }
 }

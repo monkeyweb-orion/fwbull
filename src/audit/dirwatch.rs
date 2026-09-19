@@ -127,14 +127,20 @@ impl Dirwatcher {
 
         loop {
             tokio::select! {
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
+                res = shutdown.changed() => {
+                    if res.is_err() || *shutdown.borrow() {
                         info!("Dirwatcher background service stopping");
                         break;
                     }
                 }
-                Some(event) = rx.recv() => {
-                    self.handle_event(event);
+                res = rx.recv() => {
+                    match res {
+                        Some(event) => self.handle_event(event),
+                        None => {
+                            info!("Dirwatcher channel closed. Exiting service.");
+                            break;
+                        }
+                    }
                 }
             }
         }

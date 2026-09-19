@@ -40,6 +40,24 @@ pub trait FirewallBackend: Send + Sync {
         set_name: &str,
     ) -> Result<Vec<String>>;
 
+    /// List active nftables ruleset in the kernel for a table or specific chain
+    async fn list_table(
+        &self,
+        family: &str,
+        table_name: &str,
+        json: bool,
+        chain: Option<&str>,
+        stateless: bool,
+    ) -> Result<CommandOutput> {
+        let _ = (family, table_name, json, chain, stateless);
+        Ok(CommandOutput {
+            success: true,
+            stdout: String::new(),
+            stderr: String::new(),
+            status_code: Some(0),
+        })
+    }
+
     /// Atomically flush and repopulate GeoIP sets without dropping table or active connections
     async fn reload_geoip_sets(
         &self,
@@ -208,5 +226,40 @@ impl FirewallBackend for NftablesBackend {
         let stdout = String::from_utf8_lossy(&output.stdout);
         // Quick extraction or return raw elements
         Ok(vec![stdout.to_string()])
+    }
+
+    async fn list_table(
+        &self,
+        family: &str,
+        table_name: &str,
+        json: bool,
+        chain: Option<&str>,
+        stateless: bool,
+    ) -> Result<CommandOutput> {
+        let mut cmd = Command::new("nft");
+        if json {
+            cmd.arg("-j");
+        }
+        if stateless {
+            cmd.arg("-s");
+        }
+        cmd.arg("list");
+        if let Some(c) = chain {
+            cmd.args(["chain", family, table_name, c]);
+        } else {
+            cmd.args(["table", family, table_name]);
+        }
+
+        let output = cmd
+            .output()
+            .await
+            .context("Failed to execute 'nft list'")?;
+
+        Ok(CommandOutput {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            status_code: output.status.code(),
+        })
     }
 }

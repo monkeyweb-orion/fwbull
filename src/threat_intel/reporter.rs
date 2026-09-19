@@ -55,8 +55,8 @@ impl AbuseIpDbReporter {
                         }
                     }
                 }
-                _ = shutdown_rx.changed() => {
-                    if *shutdown_rx.borrow() {
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
                         info!("Shutting down AbuseIPDB reporter.");
                         break;
                     }

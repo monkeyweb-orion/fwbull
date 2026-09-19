@@ -42,7 +42,7 @@ fn test_fuzz_lfd_log_parser_and_redos() {
         // 5. Huge IPv6 spoof line
         format!("Failed password for root from {} port 1234", "ffff:".repeat(200)),
         // 6. Non-ASCII unicode storm
-        format!("Sep 14 12:00:00 server sshd[1234]: Failed password for 🐂🐂🐂 from 198.51.100.1 port 22"),
+        "Sep 14 12:00:00 server sshd[1234]: Failed password for 🐂🐂🐂 from 198.51.100.1 port 22".to_string(),
     ];
 
     for line in &malicious_log_lines {

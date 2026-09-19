@@ -14,6 +14,7 @@ pub struct ScriptDispatcher {
     on_ban: Option<String>,
     on_unban: Option<String>,
     on_portscan: Option<String>,
+    on_process: Option<String>,
     semaphore: Arc<Semaphore>,
     timeout_secs: u64,
 }
@@ -23,6 +24,7 @@ impl ScriptDispatcher {
         on_ban: Option<String>,
         on_unban: Option<String>,
         on_portscan: Option<String>,
+        on_process: Option<String>,
         max_concurrent: usize,
         timeout_secs: u64,
     ) -> Self {
@@ -41,6 +43,7 @@ impl ScriptDispatcher {
             on_ban,
             on_unban,
             on_portscan,
+            on_process,
             semaphore: Arc::new(Semaphore::new(max_concurrent)),
             timeout_secs,
         }
@@ -53,29 +56,63 @@ impl ScriptDispatcher {
             }
             SecurityEvent::Unban { .. } => self.on_unban.as_deref(),
             SecurityEvent::Portscan { .. } => self.on_portscan.as_deref(),
+            SecurityEvent::ProcessAlert { .. } => self.on_process.as_deref(),
             SecurityEvent::DynDnsUpdated { .. }
             | SecurityEvent::ExploitDetected { .. }
-            | SecurityEvent::ProcessAlert { .. }
             | SecurityEvent::ClusterSync { .. }
             | SecurityEvent::PortKnock { .. } => None,
         }
     }
 
-    pub fn format_command(&self, template: &str, event: &SecurityEvent) -> String {
-        let ip_str = event.ip().map(|i| i.to_string()).unwrap_or_default();
-        let service_str = event.service();
-        let reason_str = event.reason();
-        let action_str = event.action_name();
-        let ports_str = event.ports_string();
-        let timestamp_str = event.timestamp().to_string();
+    pub fn sanitize_placeholder_value(val: &str) -> String {
+        let mut out = String::with_capacity(val.len() * 2);
+        for c in val.chars() {
+            match c {
+                ';' | '&' | '|' | '`' | '$' | '(' | ')' | '<' | '>' | '\\' | '"' | '\'' | '\n' | '\r' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                '\0' => {} // Strip null bytes
+                _ => out.push(c),
+            }
+        }
+        out
+    }
 
-        template
+    pub fn format_command(&self, template: &str, event: &SecurityEvent) -> String {
+        let ip_str = Self::sanitize_placeholder_value(&event.ip().map(|i| i.to_string()).unwrap_or_default());
+        let service_str = Self::sanitize_placeholder_value(event.service());
+        let reason_str = Self::sanitize_placeholder_value(event.reason());
+        let action_str = Self::sanitize_placeholder_value(event.action_name());
+        let ports_str = Self::sanitize_placeholder_value(&event.ports_string());
+        let timestamp_str = Self::sanitize_placeholder_value(&event.timestamp().to_string());
+
+        let mut formatted = template
             .replace("{ip}", &ip_str)
-            .replace("{service}", service_str)
-            .replace("{reason}", reason_str)
-            .replace("{action}", action_str)
+            .replace("{service}", &service_str)
+            .replace("{reason}", &reason_str)
+            .replace("{action}", &action_str)
             .replace("{ports}", &ports_str)
-            .replace("{timestamp}", &timestamp_str)
+            .replace("{timestamp}", &timestamp_str);
+
+        if let SecurityEvent::ProcessAlert { pid, name, exe_path, username, killed, .. } = event {
+            let pid_str = Self::sanitize_placeholder_value(&pid.to_string());
+            let name_str = Self::sanitize_placeholder_value(name);
+            let exe_str = Self::sanitize_placeholder_value(exe_path);
+            let user_str = Self::sanitize_placeholder_value(username);
+            let killed_str = Self::sanitize_placeholder_value(&killed.to_string());
+
+            formatted = formatted
+                .replace("{pid}", &pid_str)
+                .replace("{name}", &name_str)
+                .replace("{exe}", &exe_str)
+                .replace("{exe_path}", &exe_str)
+                .replace("{user}", &user_str)
+                .replace("{username}", &user_str)
+                .replace("{killed}", &killed_str);
+        }
+
+        formatted
     }
 
     pub async fn dispatch(&self, event: SecurityEvent) {
@@ -119,6 +156,14 @@ impl ScriptDispatcher {
             cmd.env("FWBULL_EVENT_TIMESTAMP", event.timestamp().to_string());
             cmd.env("FWBULL_EVENT_PAYLOAD", payload_json);
 
+            if let SecurityEvent::ProcessAlert { pid, name, exe_path, username, killed, .. } = &event {
+                cmd.env("FWBULL_EVENT_PID", pid.to_string());
+                cmd.env("FWBULL_EVENT_PROCESS_NAME", name);
+                cmd.env("FWBULL_EVENT_EXE_PATH", exe_path);
+                cmd.env("FWBULL_EVENT_USERNAME", username);
+                cmd.env("FWBULL_EVENT_KILLED", killed.to_string());
+            }
+
             let child_fut = cmd.output();
             match timeout(timeout_duration, child_fut).await {
                 Ok(Ok(output)) => {
@@ -151,3 +196,55 @@ impl ScriptDispatcher {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn test_sanitize_placeholder_value() {
+        assert_eq!(
+            ScriptDispatcher::sanitize_placeholder_value("normal_service"),
+            "normal_service"
+        );
+        assert_eq!(
+            ScriptDispatcher::sanitize_placeholder_value("; rm -rf / ;"),
+            "\\; rm -rf / \\;"
+        );
+        assert_eq!(
+            ScriptDispatcher::sanitize_placeholder_value("$(whoami) `id` | &"),
+            "\\$\\(whoami\\) \\`id\\` \\| \\&"
+        );
+        assert_eq!(
+            ScriptDispatcher::sanitize_placeholder_value("user's \"test\" input\n"),
+            "user\\'s \\\"test\\\" input\\\n"
+        );
+    }
+
+    #[test]
+    fn test_format_command_with_dangerous_reason() {
+        let dispatcher = ScriptDispatcher::new(
+            Some("python3 /etc/fwbull/plugins/alert.py --ip {ip} --reason '{reason}'".to_string()),
+            None,
+            None,
+            None,
+            5,
+            10,
+        );
+
+        let event = SecurityEvent::TempBan {
+            ip: std::net::IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)),
+            service: "sshd".to_string(),
+            ports: vec![22],
+            duration_secs: 3600,
+            reason: "Brute-force; cat /etc/shadow > /tmp/pwned #".to_string(),
+            timestamp: 1600000000,
+        };
+
+        let formatted = dispatcher.format_command(dispatcher.on_ban.as_ref().unwrap(), &event);
+        assert!(formatted.contains("198.51.100.1"));
+        assert!(formatted.contains("Brute-force\\; cat /etc/shadow \\> /tmp/pwned #"));
+    }
+}
+

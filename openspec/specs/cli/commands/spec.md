@@ -5,11 +5,11 @@ Interface de linha de comando para operadores e daemons gerenciarem o ciclo de v
 ## Requirements
 
 ### Requirement: Comandos de controle de ciclo de vida
-O sistema DEVE fornecer comandos claros para iniciar (`start`), parar (`stop`), reiniciar (`restart`), verificar o estado (`status`) e auditar serviços/portas (`audit` / `check-ports`).
+The system SHALL / O sistema DEVE fornecer comandos claros para iniciar (`start`), parar (`stop`), reiniciar (`restart`), verificar o estado detalhado (`status`) e auditar serviços/portas (`audit` / `check-ports`).
 
 #### Scenario: Consulta de status
-- **WHEN** o usuário executa `fwbull status`
-- **THEN** o sistema exibe se a tabela `inet fwbull` está ativa, quantidade de regras e número de IPs bloqueados/permitidos.
+- **WHEN** o usuário executa `fwbull status` (ou a flag `-s`/`--status`, ou executa `fwbull` sem subcomando)
+- **THEN** o sistema exibe um relatório estruturado e categorizado cobrindo todos os módulos do firewall divididos em 5 grupos operacionais: Core Engine & Kernel (tabela carregada, testing mode, SYN flood, connlimit, portflood), Threat Defense & Reputation (LFD, Portscan, Threat Intel, AbuseIPDB, GeoIP, DynDNS), Host & Process Integrity (Real-Time ProcMon cn_proc, Process Watchdog PT, Dirwatch), Mesh, Access & Microservices (Cluster Mesh, Port Knocking, Containers, Messenger), e Management, APIs & Telemetry (Admin API, Prometheus Metrics, Cloudflare Edge WAF, Notificações, Sockets IPC).
 
 #### Scenario: Execução de auditoria de portas
 - **WHEN** o usuário executa `fwbull audit`
@@ -41,11 +41,23 @@ O sistema DEVE fornecer o subcomando `fwbull import-csf <caminho_csf_conf>` com 
 - **THEN** o sistema analisa a configuração do CSF, exibe um relatório com portas mapeadas, parâmetros de LFD convertidos, avisos de opções não suportadas e o preview do `fwbull.toml` gerado sem sobrescrever arquivos.
 
 ### Requirement: Binário dedicado de monitoramento visual interativo no terminal (fwbulltop)
-The system SHALL provide the dedicated `fwbulltop` binary offering an interactive real-time terminal dashboard displaying packet throughput sparklines, recent ban records with GeoIP country codes, top targeted ports, and live daemon resource metrics (CPU%, RAM RSS, uptime), keeping the core `fwbull` binary minimal and ultralight.
+The system SHALL provide the dedicated `fwbulltop` binary offering an interactive real-time terminal dashboard displaying packet throughput sparklines, recent ban records with GeoIP country codes, top targeted ports, engine shield module statuses (including LFD, Portscan, SYN Flood, Cluster, and Process Monitor), a live packet and process stream inspector, and live daemon resource metrics (CPU%, RAM RSS, uptime), keeping the core `fwbull` binary minimal and ultralight.
 
 #### Scenario: Execução do painel TUI interativo
 - **WHEN** o administrador executa `fwbulltop` (com flag opcional `-c /path/to/fwbull.toml`)
-- **THEN** o terminal entra em modo de tela cheia (alternate screen) e renderiza em tempo real as métricas de tráfego, bans ativos e uso de recursos com taxa de atualização configurável.
+- **THEN** o terminal entra em modo de tela cheia (alternate screen) e renderiza em tempo real as métricas de tráfego, bans ativos, status dos escudos do motor (incluindo `Process Monitor`) e uso de recursos com taxa de atualização configurável.
+
+#### Scenario: Visualização do status do Process Monitor nos Engine Shields
+- **WHEN** o painel TUI renderiza o card de módulos "Engine Shields"
+- **THEN** o sistema exibe o status do `Process Monitor` como `ENABLED (<action>)` (com ação configurada, ex: `kill`, `log`, `alert`) se ativado, ou `DISABLED` se desativado.
+
+#### Scenario: Alternância entre visualização de bans de rede e anomalias de processos
+- **WHEN** o usuário pressiona `Tab` ou `p` durante a execução do `fwbulltop`
+- **THEN** o painel alterna a tabela central entre o registro de bloqueios de rede (`Active Ban & Threat Registry`) e os eventos/anomalias de processos interceptados (`Process Anomalies & Interceptions`).
+
+#### Scenario: Inspeção e streaming de pacotes no modo Live Packet Stream
+- **WHEN** o usuário alterna para o modo de visualização `Live Packet Stream` (`Tab` ou tecla `s`)
+- **THEN** o sistema exibe uma tabela contendo timestamp, interface de rede, direção (`IN`/`OUT`), endpoints de origem e destino (`IP:Port`), protocolo, processo/PID associado e ação tomada (`ACCEPT`/`DROP`), mantidos em buffer circular com tamanho fixo para consumo controlado de memória.
 
 #### Scenario: Interação e encerramento do painel TUI
 - **WHEN** o usuário pressiona a tecla `q` ou `Esc` no painel TUI
@@ -73,3 +85,32 @@ The system SHALL / O sistema DEVE fornecer o subcomando `fwbull geoip status` pa
 - **WHEN** o operador executa `fwbull geoip status` em um ambiente sem bases baixadas
 - **THEN** o sistema alerta que nenhuma base foi encontrada no caminho configurado e sugere a execução de `fwbull geoip update`.
 
+### Requirement: Subcomando de gerenciamento e inspeção de Threat Intelligence (fwbull threat)
+The system SHALL / O sistema DEVE fornecer o grupo de subcomandos `fwbull threat` com as operações `status` e `sync` para inspeção e controle manual das listas de IPs maliciosos.
+
+#### Scenario: Consulta de estado do threat intelligence
+- **WHEN** o operador executa `fwbull threat status`
+- **THEN** o sistema exibe o status operacional do subsistema (habilitado/desabilitado), feeds ativos, contagem de subnets IPv4/IPv6 ativas no kernel, data/hora do último sync e caminho/tamanho do cache local.
+
+#### Scenario: Sincronização manual forçada via CLI
+- **WHEN** o operador executa `fwbull threat sync`
+- **THEN** o sistema dispara o download imediato dos feeds configurados, atualiza os sets do nftables e o cache em disco, e exibe o resumo de subnets atualizadas no terminal.
+
+### Requirement: Subcomando de inspeção de regras e tabela nftables (fwbull ruleset)
+The system SHALL / O sistema DEVE fornecer o subcomando `fwbull ruleset` (com aliases `rules` e `show`) para exibir a tabela nftables ativa no kernel, com suporte a saída em texto legível ou JSON, e filtro por chain.
+
+#### Scenario: Visualização da tabela ativa completa
+- **WHEN** o operador executa `fwbull ruleset`
+- **THEN** o sistema consulta o backend do nftables e exibe a tabela completa carregada no kernel com todas as chains, regras e sets ativos.
+
+#### Scenario: Visualização em formato JSON
+- **WHEN** o operador executa `fwbull ruleset --json`
+- **THEN** o sistema emite o JSON estruturado nativo do nftables correspondente à tabela do firewall.
+
+#### Scenario: Filtragem por chain específica
+- **WHEN** o operador executa `fwbull ruleset --chain input`
+- **THEN** o sistema exibe apenas as regras associadas à chain especificada.
+
+#### Scenario: Consulta de tabela inativa
+- **WHEN** o operador executa `fwbull ruleset` mas o firewall não está ativo no kernel
+- **THEN** o sistema retorna uma mensagem informando que a tabela não foi encontrada e sugere iniciar o firewall via `fwbull start`.

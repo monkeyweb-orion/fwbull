@@ -20,7 +20,7 @@ pub enum ConfigError {
 }
 
 /// Global Firewall Configuration (`fwbull.toml`)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct FwConfig {
     #[serde(default)]
     pub general: GeneralConfig,
@@ -68,39 +68,10 @@ pub struct FwConfig {
     pub api: AdminApiConfig,
     #[serde(default)]
     pub containers: ContainerConfig,
+    #[serde(default)]
+    pub process_monitor: ProcessMonitorConfig,
     #[serde(default, alias = "cluster_preset")]
     pub cluster_profile: ClusterProfileConfig,
-}
-
-impl Default for FwConfig {
-    fn default() -> Self {
-        Self {
-            general: GeneralConfig::default(),
-            ports: PortsConfig::default(),
-            network: NetworkConfig::default(),
-            lists: ListsConfig::default(),
-            lfd: LfdConfig::default(),
-            portscan: PortscanConfig::default(),
-            synflood: SynfloodConfig::default(),
-            connlimit: ConnlimitConfig::default(),
-            portflood: PortfloodConfig::default(),
-            notifications: NotificationConfig::default(),
-            plugins: PluginConfig::default(),
-            dyndns: DynDnsConfig::default(),
-            geoip: GeoIpConfig::default(),
-            dirwatch: DirwatchConfig::default(),
-            process_watchdog: ProcessWatchdogConfig::default(),
-            messenger: MessengerConfig::default(),
-            cluster: ClusterConfig::default(),
-            portknocking: PortKnockingConfig::default(),
-            metrics: MetricsConfig::default(),
-            threat_intel: ThreatIntelConfig::default(),
-            cloudflare: CloudflareConfig::default(),
-            api: AdminApiConfig::default(),
-            containers: ContainerConfig::default(),
-            cluster_profile: ClusterProfileConfig::default(),
-        }
-    }
 }
 
 impl FwConfig {
@@ -110,6 +81,7 @@ impl FwConfig {
         Self::from_str(&content)
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Result<Self, ConfigError> {
         let config: FwConfig = toml::from_str(s)?;
         config.validate()?;
@@ -286,7 +258,7 @@ impl Default for NetworkConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ListsConfig {
     /// Explicit static allow list for IPs/CIDRs
     #[serde(default)]
@@ -308,19 +280,6 @@ pub struct ListsConfig {
 
     /// Path to external ignore file (one IP/CIDR per line)
     pub ignore_file: Option<PathBuf>,
-}
-
-impl Default for ListsConfig {
-    fn default() -> Self {
-        Self {
-            allow_ips: Vec::new(),
-            deny_ips: Vec::new(),
-            ignore_ips: Vec::new(),
-            allow_file: None,
-            deny_file: None,
-            ignore_file: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -648,6 +607,9 @@ pub struct NotificationConfig {
     /// Script or command to execute when a port scan is detected
     pub on_portscan: Option<String>,
 
+    /// Script or command to execute when an anomalous process is detected
+    pub on_process: Option<String>,
+
     /// Timeout in seconds for script execution
     #[serde(default = "default_script_timeout_secs")]
     pub script_timeout_secs: u64,
@@ -667,6 +629,7 @@ impl Default for NotificationConfig {
             on_ban: None,
             on_unban: None,
             on_portscan: None,
+            on_process: None,
             script_timeout_secs: default_script_timeout_secs(),
             max_concurrent_scripts: default_max_concurrent_scripts(),
         }
@@ -923,6 +886,65 @@ impl ProcessWatchdogConfig {
 
 fn default_pt_interval_secs() -> u64 {
     60
+}
+
+/// Real-time Process Monitor configuration (`[process_monitor]`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProcessMonitorConfig {
+    /// Enable real-time OS process monitoring via Netlink / cn_proc
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Action to execute on anomaly detection: "log", "alert", "kill" (default: "log")
+    #[serde(default = "default_process_monitor_action")]
+    pub action: String,
+
+    /// List of forbidden directories from which binary execution is blocked/flagged
+    #[serde(default = "default_forbidden_paths")]
+    pub forbidden_paths: Vec<String>,
+
+    /// Check if process binary has been unlinked/deleted from disk while running
+    #[serde(default = "default_true")]
+    pub detect_deleted_binaries: bool,
+
+    /// List of paths or glob patterns to ignore
+    #[serde(default)]
+    pub ignore_paths: Vec<String>,
+
+    /// List of executable names to ignore
+    #[serde(default)]
+    pub ignore_executables: Vec<String>,
+
+    /// List of usernames whose processes should be ignored
+    #[serde(default)]
+    pub ignore_users: Vec<String>,
+}
+
+fn default_process_monitor_action() -> String {
+    "log".to_string()
+}
+
+fn default_forbidden_paths() -> Vec<String> {
+    vec![
+        "/tmp".to_string(),
+        "/var/tmp".to_string(),
+        "/dev/shm".to_string(),
+        "/run/user".to_string(),
+    ]
+}
+
+impl Default for ProcessMonitorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            action: default_process_monitor_action(),
+            forbidden_paths: default_forbidden_paths(),
+            detect_deleted_binaries: default_true(),
+            ignore_paths: Vec::new(),
+            ignore_executables: Vec::new(),
+            ignore_users: Vec::new(),
+        }
+    }
 }
 
 /// Embedded HTTP Messenger Service configuration (`[messenger]`)
@@ -1321,6 +1343,10 @@ pub struct ThreatIntelConfig {
     #[serde(default = "default_threat_intel_timeout")]
     pub download_timeout_secs: u64,
 
+    /// Local disk cache file path for subnets (default: "/var/lib/fwbull/threat_intel.cache")
+    #[serde(default = "default_threat_intel_cache_path")]
+    pub cache_path: String,
+
     /// Remote blocklist feeds
     #[serde(default = "default_threat_intel_feeds")]
     pub feeds: Vec<FeedConfig>,
@@ -1332,11 +1358,19 @@ pub struct ThreatIntelConfig {
 
 impl ThreatIntelConfig {
     pub fn sync_interval(&self) -> Duration {
-        Duration::from_secs(self.sync_interval_secs)
+        Duration::from_secs(self.sync_interval_secs.max(60))
     }
 
     pub fn download_timeout(&self) -> Duration {
-        Duration::from_secs(self.download_timeout_secs)
+        Duration::from_secs(self.download_timeout_secs.max(5))
+    }
+
+    pub fn cache_path(&self) -> &str {
+        if self.cache_path.is_empty() {
+            "/var/lib/fwbull/threat_intel.cache"
+        } else {
+            &self.cache_path
+        }
     }
 }
 
@@ -1346,6 +1380,10 @@ fn default_threat_intel_sync_interval() -> u64 {
 
 fn default_threat_intel_timeout() -> u64 {
     15
+}
+
+fn default_threat_intel_cache_path() -> String {
+    "/var/lib/fwbull/threat_intel.cache".to_string()
 }
 
 fn default_threat_intel_feeds() -> Vec<FeedConfig> {
@@ -1358,6 +1396,21 @@ fn default_threat_intel_feeds() -> Vec<FeedConfig> {
         FeedConfig {
             name: "spamhaus-edrop".to_string(),
             url: "https://www.spamhaus.org/drop/edrop.txt".to_string(),
+            enabled: true,
+        },
+        FeedConfig {
+            name: "ipsum-level-3".to_string(),
+            url: "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt".to_string(),
+            enabled: true,
+        },
+        FeedConfig {
+            name: "cins-army".to_string(),
+            url: "https://cinsscore.com/list/ci-badguys.txt".to_string(),
+            enabled: true,
+        },
+        FeedConfig {
+            name: "greensnow".to_string(),
+            url: "https://blocklist.greensnow.co/greensnow.txt".to_string(),
             enabled: true,
         },
         FeedConfig {
@@ -1374,6 +1427,7 @@ impl Default for ThreatIntelConfig {
             enabled: false,
             sync_interval_secs: default_threat_intel_sync_interval(),
             download_timeout_secs: default_threat_intel_timeout(),
+            cache_path: default_threat_intel_cache_path(),
             feeds: default_threat_intel_feeds(),
             abuseipdb: AbuseIpDbConfig::default(),
         }

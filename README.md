@@ -7,10 +7,11 @@
 ## ✨ Core Features
 
 - **⚡ Native `nftables` Engine**: Blazing fast atomic ruleset transactions with zero reliance on legacy `iptables`.
-- **🛡️ Login Failure Daemon (LFD)**: Asynchronous auth log watcher (`/var/log/auth.log`, systemd journald) with regex matching for SSH, Dovecot, Postfix, Nginx/Apache exploit probes, and process watchdog limits.
+- **🛡️ Login Failure Daemon (LFD)**: Asynchronous auth log watcher (`/var/log/auth.log`, systemd journald) with regex matching for SSH, Dovecot, Postfix, Nginx/Apache exploit probes, and permanent ban escalation.
+- **👁️ Real-Time Process Monitor**: Event-driven Linux Netlink Proc Connector (`cn_proc`) detecting unauthorized executions in volatile paths (`/tmp`, `/dev/shm`, `/var/tmp`, `/run/user`) and deleted running binaries with $<1\text{ms}$ latency, zero polling overhead, and configurable mitigation (`log`, `alert`, `kill`).
 - **🛰️ Cluster High Availability (HA)**: P2P HMAC-SHA256 authenticated state mesh synchronization for active/passive dual-gateway failover (keepalived VRRP integration and conntrackd L4 state sync).
 - **🛡️ In-Kernel Log Rate Limiting**: Native token-bucket rate limiting (`limit rate X/minute burst Y packets`) preventing log saturation and disk exhaustion during packet floods.
-- **🐍 Python Plugins & Extensibility**: Subprocess hooks with rich placeholders (`{ip}`, `{service}`, `{reason}`, `{ports}`, `{timestamp}`) and real-time Unix Domain Socket IPC event streaming (`/run/fwbull/events.sock`).
+- **🐍 Python Plugins & Extensibility**: Subprocess notification hooks with rich placeholders (`{ip}`, `{service}`, `{reason}`, `{ports}`, `{pid}`, `{name}`, `{exe}`, `{user}`, `{killed}`, `{timestamp}`) and real-time Unix Domain Socket IPC event streaming (`/run/fwbull/events.sock`).
 - **🔍 Port & Process Audit (`fwbull audit`)**: Real-time inspection of Linux sockets (`/proc/net/*`) mapped against active firewall rules, detecting open but exposed services or unused open ports.
 - **🌐 Automated GeoIP & Threat Intel Sync**: Multi-provider country CIDR synchronization (MaxMind, IP2Location, ipverse) with atomic disk persistence and live ruleset reload.
 - **🚫 Port Scan & DoS Protection**: Detects stealth scans on closed ports, SYN flood mitigation, per-IP connection limits, and ICMP rate limiting.

@@ -258,6 +258,7 @@ webhook_timeout_secs = 5
 on_ban = "python3 /etc/fwbull/plugins/notify_telegram.py --ip {ip} --service {service} --reason '{reason}'"
 on_unban = "/etc/fwbull/plugins/on_unban.sh {ip}"
 on_portscan = "python3 /etc/fwbull/plugins/portscan_alert.py --ip {ip}"
+on_process = "python3 /etc/fwbull/plugins/process_alert.py --pid {pid} --name '{name}' --exe '{exe}' --user '{user}' --killed {killed} --reason '{reason}'"
 script_timeout_secs = 10
 max_concurrent_scripts = 5
 ```
@@ -266,11 +267,12 @@ max_concurrent_scripts = 5
 | :--- | :--- | :--- | :--- |
 | `enabled` | `boolean` | `false` | Enables notification dispatching. |
 | `webhook_url` | `string` | `None` | Target HTTP POST URL for JSON payloads. |
-| `webhook_events` | `array` | `[]` | Filter event types to dispatch (`"temp_ban"`, `"permanent_ban"`, `"unban"`, `"portscan"`, or empty for all). |
+| `webhook_events` | `array` | `[]` | Filter event types to dispatch (`"temp_ban"`, `"permanent_ban"`, `"unban"`, `"portscan"`, `"process_alert"`, or empty for all). |
 | `webhook_timeout_secs`| `integer` | `5` | Network timeout for webhook requests. |
-| `on_ban` | `string` | `None` | Command template executed on ban events. Supports `{ip}`, `{service}`, `{reason}`, `{action}` placeholders. |
+| `on_ban` | `string` | `None` | Command template executed on ban events. Supports `{ip}`, `{service}`, `{reason}`, `{action}`, `{ports}`, `{timestamp}` placeholders. |
 | `on_unban` | `string` | `None` | Command template executed on unban events. |
 | `on_portscan` | `string` | `None` | Command template executed on port scan detections. |
+| `on_process` | `string` | `None` | Command template executed on process anomaly detections. Supports `{pid}`, `{name}`, `{exe}`, `{user}`, `{reason}`, `{killed}`, `{timestamp}` placeholders. |
 | `script_timeout_secs` | `integer` | `10` | Execution timeout for external scripts. |
 | `max_concurrent_scripts` | `integer` | `5` | Concurrency semaphore limit to prevent fork storms during heavy attacks. |
 
@@ -397,6 +399,7 @@ Synchronizes IP blocklists from remote threat intelligence feeds (such as Spamha
 enabled = true
 sync_interval_secs = 43200
 download_timeout_secs = 15
+cache_path = "/var/lib/fwbull/threat_intel.cache"
 
 [[threat_intel.feeds]]
 name = "spamhaus-drop"
@@ -406,6 +409,21 @@ enabled = true
 [[threat_intel.feeds]]
 name = "spamhaus-edrop"
 url = "https://www.spamhaus.org/drop/edrop.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "ipsum-level-3"
+url = "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "cins-army"
+url = "https://cinsscore.com/list/ci-badguys.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "greensnow"
+url = "https://blocklist.greensnow.co/greensnow.txt"
 enabled = true
 
 [[threat_intel.feeds]]
@@ -425,6 +443,7 @@ confidence_threshold = 75
   - `enabled`: Activates background feed synchronization and kernel drop rules.
   - `sync_interval_secs`: Frequency of feed downloads (default: `43200` = 12 hours).
   - `download_timeout_secs`: HTTP request timeout per feed (default: `15`).
+  - `cache_path`: Local disk cache path for fast cold-boot (<10ms) without network (default: `"/var/lib/fwbull/threat_intel.cache"`).
 - **`[[threat_intel.feeds]]`**:
   - `name`: Human-readable identifier for the feed.
   - `url`: HTTP/HTTPS endpoint providing line-by-line CIDR/IP list.

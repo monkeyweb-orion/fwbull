@@ -1,4 +1,6 @@
-# Configuration for fwbull firewall
+# ==============================================================================
+# 🐂 fwbull - High-Performance Linux Host Firewall & Security Daemon
+# ==============================================================================
 
 [general]
 # Testing mode rolls back firewall rules after 300s to prevent SSH lockouts
@@ -49,6 +51,9 @@ ignore_ips = ["127.0.0.1/32", "::1/128"]
 # deny_file = "/etc/fwbull/deny.list"
 # ignore_file = "/etc/fwbull/ignore.list"
 
+# ==============================================================================
+# 🛡️ Login Failure Daemon (LFD) & Intrusion Detection
+# ==============================================================================
 [lfd]
 # Enable Login Failure Daemon
 enabled = true
@@ -97,6 +102,9 @@ perm_block_window_secs = 86400
 #   { name = "ftp-login-fail", regex = 'USER \S+ \(Login failed\): .* \[(?P<ip>[0-9a-fA-F\.\:]+)\]' }
 # ]
 
+# ==============================================================================
+# 🔍 Port Tracking, Flooding & Connection Limits
+# ==============================================================================
 [portscan]
 # Port Scan Detection (Port Tracking)
 enabled = true
@@ -126,17 +134,59 @@ ports = [22]
 max_hits = 5
 window_secs = 300
 
-[metrics]
-# Prometheus /metrics exporter HTTP endpoint
+# ==============================================================================
+# 👁️ Real-time Process Monitor (Netlink cn_proc)
+# ==============================================================================
+[process_monitor]
+# Real-time event-driven process anomaly detection using Linux Netlink Proc Connector (cn_proc)
+# Tracks process executions with zero-overhead when idle and instant detection latency (< 1ms).
 enabled = false
-bind_addr = "127.0.0.1:9100"
-path = "/metrics"
+# Action to take when anomaly is detected: "log" (warn in logs), "alert" (emit SecurityEvent), "kill" (SIGKILL process)
+action = "log"
+# Forbidden execution directories
+forbidden_paths = ["/tmp", "/var/tmp", "/dev/shm", "/run/user"]
+# Detect running processes whose executable was unlinked/deleted from disk
+detect_deleted_binaries = true
+# Whitelist rules to prevent false positives
+ignore_paths = ["/usr/libexec/*"]
+ignore_executables = []
+ignore_users = ["root"]
 
+# ==============================================================================
+# 📢 Notifications, Webhooks & Script Execution Hooks
+# ==============================================================================
+[notifications]
+# Enable automated external notifications and script execution hooks
+enabled = false
+
+# Webhook notification endpoint (HTTP/HTTPS POST with JSON payload)
+# webhook_url = "https://discord.com/api/webhooks/... or https://hooks.slack.com/..."
+# webhook_events = ["temp_ban", "permanent_ban", "portscan", "process_alert"]
+# webhook_timeout_secs = 5
+
+# Asynchronous Command Hooks:
+# Placeholders for on_ban, on_unban, on_portscan:
+#   {action}, {ip}, {service}, {reason}, {ports}, {timestamp}
+# on_ban = "python3 /etc/fwbull/plugins/notifier.py --action {action} --ip {ip} --service {service} --reason '{reason}' --ports '{ports}' --timestamp {timestamp}"
+# on_unban = "python3 /etc/fwbull/plugins/notifier.py --action unban --ip {ip} --reason '{reason}' --timestamp {timestamp}"
+# on_portscan = "python3 /etc/fwbull/plugins/notifier.py --action portscan --ip {ip} --ports '{ports}' --reason '{reason}' --timestamp {timestamp}"
+
+# Placeholders for on_process:
+#   {pid}, {name}, {exe}, {user}, {reason}, {killed}, {timestamp}
+# on_process = "python3 /etc/fwbull/plugins/notifier.py --action process --pid {pid} --name '{name}' --exe '{exe}' --user '{user}' --reason '{reason}' --killed {killed} --timestamp {timestamp}"
+
+# Execution safeguards:
+script_timeout_secs = 10
+max_concurrent_scripts = 5
+
+# ==============================================================================
+# 🌐 Threat Intelligence & Dynamic Blocklists
+# ==============================================================================
 [threat_intel]
-# Threat Intelligence Feeds and Dynamic Blocklists
 enabled = false
 sync_interval_secs = 43200
 download_timeout_secs = 15
+cache_path = "/var/lib/fwbull/threat_intel.cache"
 
 [[threat_intel.feeds]]
 name = "spamhaus-drop"
@@ -146,6 +196,21 @@ enabled = true
 [[threat_intel.feeds]]
 name = "spamhaus-edrop"
 url = "https://www.spamhaus.org/drop/edrop.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "ipsum-level-3"
+url = "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "cins-army"
+url = "https://cinsscore.com/list/ci-badguys.txt"
+enabled = true
+
+[[threat_intel.feeds]]
+name = "greensnow"
+url = "https://blocklist.greensnow.co/greensnow.txt"
 enabled = true
 
 [[threat_intel.feeds]]
@@ -159,6 +224,15 @@ enabled = false
 api_key = ""
 auto_report = false
 confidence_threshold = 75
+
+# ==============================================================================
+# 📊 Metrics, Cloudflare Edge & Admin API
+# ==============================================================================
+[metrics]
+# Prometheus /metrics exporter HTTP endpoint
+enabled = false
+bind_addr = "127.0.0.1:9100"
+path = "/metrics"
 
 [cloudflare]
 # Cloudflare Edge WAF & IP Access Rules sync
@@ -178,6 +252,9 @@ bind_addr = "127.0.0.1:8080"
 auth_token = ""
 allow_origins = ["*"]
 
+# ==============================================================================
+# 🐳 Containers & Cluster Orchestration
+# ==============================================================================
 [containers]
 # Container runtime and networking awareness (Docker, Docker Swarm, K3s, Kubernetes)
 # Enables filtering on FORWARD chain at priority -10 (eliminating Docker bypass)
@@ -194,4 +271,3 @@ filter_forward = true
 enabled = false
 preset = "docker-swarm"
 nodes = []
-

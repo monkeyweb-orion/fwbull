@@ -8,11 +8,13 @@ use std::time::Instant;
 use tokio::sync::{watch, Mutex};
 use tracing::{debug, info, warn};
 
+pub type ActiveRulesMap = Arc<Mutex<HashMap<String, (String, Option<Instant>)>>>;
+
 pub struct CloudflareReporter {
     config: CloudflareConfig,
     client: CloudflareClient,
     event_bus: EventBus,
-    active_rules: Arc<Mutex<HashMap<String, (String, Option<Instant>)>>>, // IP -> (rule_id, expires_at)
+    active_rules: ActiveRulesMap,
 }
 
 impl CloudflareReporter {
@@ -51,8 +53,8 @@ impl CloudflareReporter {
                         }
                     }
                 }
-                _ = shutdown_rx.changed() => {
-                    if *shutdown_rx.borrow() {
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
                         info!("Shutting down CloudflareReporter worker.");
                         break;
                     }

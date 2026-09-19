@@ -114,11 +114,7 @@ impl SignedClusterPacket {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let diff = if now >= self.message.timestamp {
-            now - self.message.timestamp
-        } else {
-            self.message.timestamp - now
-        };
+        let diff = now.abs_diff(self.message.timestamp);
 
         if max_skew_secs > 0 && diff > max_skew_secs {
             return Err(PacketVerifyError::ClockSkewExceeded {
@@ -128,9 +124,8 @@ impl SignedClusterPacket {
             });
         }
 
-        // Signature check
-        let expected_signature = compute_signature(&self.message, secret);
-        if self.signature != expected_signature {
+        // Constant-time HMAC signature check
+        if !verify_signature_constant_time(&self.message, secret, &self.signature) {
             return Err(PacketVerifyError::InvalidSignature);
         }
 
@@ -153,6 +148,18 @@ fn compute_signature(message: &ClusterMessage, secret: &str) -> String {
     mac.update(&payload);
     let result = mac.finalize();
     hex::encode(result.into_bytes())
+}
+
+fn verify_signature_constant_time(message: &ClusterMessage, secret: &str, signature_hex: &str) -> bool {
+    let Ok(sig_bytes) = hex::decode(signature_hex) else {
+        return false;
+    };
+    let payload = serde_json::to_vec(message).unwrap_or_default();
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else {
+        return false;
+    };
+    mac.update(&payload);
+    mac.verify_slice(&sig_bytes).is_ok()
 }
 
 #[cfg(test)]

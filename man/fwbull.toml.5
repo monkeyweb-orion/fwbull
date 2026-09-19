@@ -94,6 +94,54 @@ Maximum accepted SYN packet rate.
 .B burst \fR(\fIinteger\fR, default: \fB150\fR)
 Maximum burst allowance.
 
+.SS [process_monitor]
+Real-time Linux Netlink Proc Connector (\fIcn_proc\fR) process anomaly detection.
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBfalse\fR)
+Enables event-driven process monitoring with zero polling overhead.
+.TP
+.B action \fR(\fIstring\fR, default: \fB"log"\fR)
+Mitigation response when an anomaly is detected (\fBlog\fR, \fBalert\fR, \fBkill\fR).
+.TP
+.B forbidden_paths \fR(\fIarray of strings\fR, default: \fB["/tmp", "/var/tmp", "/dev/shm", "/run/user"]\fR)
+Directories from which executable launches are flagged or blocked.
+.TP
+.B detect_deleted_binaries \fR(\fIboolean\fR, default: \fBtrue\fR)
+Flag processes whose executable was unlinked from disk while running.
+.TP
+.B ignore_paths \fR(\fIarray of strings\fR, default: \fB["/usr/libexec/*"]\fR)
+Whitelist of path glob patterns to ignore.
+.TP
+.B ignore_users \fR(\fIarray of strings\fR, default: \fB["root"]\fR)
+Whitelist of usernames whose processes are exempt from inspection.
+
+.SS [notifications]
+External alerting, webhooks, and asynchronous Python / Bash script execution hooks.
+.TP
+.B enabled \fR(\fIboolean\fR, default: \fBfalse\fR)
+Enables webhook and script execution dispatcher.
+.TP
+.B webhook_url \fR(\fIstring\fR, optional)
+Target HTTP POST webhook URL for JSON event delivery.
+.TP
+.B on_ban \fR(\fIstring\fR, optional)
+Command template executed on IP bans (supports \fI{action}, {ip}, {service}, {reason}, {ports}, {timestamp}\fR).
+.TP
+.B on_unban \fR(\fIstring\fR, optional)
+Command template executed on unbans.
+.TP
+.B on_portscan \fR(\fIstring\fR, optional)
+Command template executed on port scan detections.
+.TP
+.B on_process \fR(\fIstring\fR, optional)
+Command template executed on process anomaly detections (supports \fI{pid}, {name}, {exe}, {user}, {reason}, {killed}, {timestamp}\fR).
+.TP
+.B script_timeout_secs \fR(\fIinteger\fR, default: \fB10\fR)
+Execution timeout for external scripts.
+.TP
+.B max_concurrent_scripts \fR(\fIinteger\fR, default: \fB5\fR)
+Maximum concurrent child script processes allowed.
+
 .SS [cluster]
 HMAC-SHA256 authenticated UDP cluster mesh for real-time ban sharing.
 .TP
@@ -133,11 +181,15 @@ Interval in seconds between feed updates (default: 12 hours).
 .B download_timeout_secs \fR(\fIinteger\fR, default: \fB15\fR)
 HTTP timeout in seconds for downloading feeds.
 .TP
+.B cache_path \fR(\fIstring\fR, default: \fB"/var/lib/fwbull/threat_intel.cache"\fR)
+Local disk cache path for fast cold-boot (<10ms) without network.
+.TP
 .B [[threat_intel.feeds]]
-List of threat feed tables with \fBname\fR, \fBurl\fR, and \fBenabled\fR.
+List of threat feed tables with \fBname\fR, \fBurl\fR, and \fBenabled\fR (e.g. spamhaus-drop, spamhaus-edrop, ipsum-level-3, cins-army, greensnow, tor-exit-nodes).
 .TP
 .B [threat_intel.abuseipdb]
 AbuseIPDB configuration with \fBenabled\fR, \fBapi_key\fR, \fBauto_report\fR, and \fBconfidence_threshold\fR.
+
 
 .SS [cloudflare]
 Cloudflare Edge WAF and IP Access Rules synchronization.

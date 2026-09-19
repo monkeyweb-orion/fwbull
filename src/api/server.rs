@@ -147,6 +147,8 @@ impl AdminServer {
             self.config.bind_addr
         );
 
+        const DEFAULT_SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
         loop {
             tokio::select! {
                 res = listener.accept() => {
@@ -160,8 +162,8 @@ impl AdminServer {
 
                             tokio::spawn(async move {
                                 let mut buf = vec![0u8; 8192];
-                                if let Ok(n) = socket.read(&mut buf).await {
-                                    if n > 0 {
+                                match tokio::time::timeout(DEFAULT_SOCKET_TIMEOUT, socket.read(&mut buf)).await {
+                                    Ok(Ok(n)) if n > 0 => {
                                         let raw_req = String::from_utf8_lossy(&buf[..n]);
                                         let response_bytes = Self::handle_http_request(
                                             &raw_req,
@@ -172,8 +174,14 @@ impl AdminServer {
                                             &active_bans,
                                         ).await;
 
-                                        let _ = socket.write_all(&response_bytes).await;
-                                        let _ = socket.flush().await;
+                                        let write_fut = async {
+                                            socket.write_all(&response_bytes).await?;
+                                            socket.flush().await
+                                        };
+                                        let _ = tokio::time::timeout(DEFAULT_SOCKET_TIMEOUT, write_fut).await;
+                                    }
+                                    _ => {
+                                        // Timeout or connection error: stream is closed and dropped
                                     }
                                 }
                             });
@@ -183,8 +191,8 @@ impl AdminServer {
                         }
                     }
                 }
-                _ = shutdown_rx.changed() => {
-                    if *shutdown_rx.borrow() {
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
                         info!("Shutting down Admin REST API server.");
                         break;
                     }
@@ -393,15 +401,13 @@ impl AdminServer {
     }
 
     fn build_cors_preflight_response() -> Vec<u8> {
-        format!(
-            "HTTP/1.1 204 No Content\r\n\
-            Access-Control-Allow-Origin: *\r\n\
-            Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
-            Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
-            Content-Length: 0\r\n\
-            Connection: close\r\n\r\n"
-        )
-        .into_bytes()
+        b"HTTP/1.1 204 No Content\r\n\
+        Access-Control-Allow-Origin: *\r\n\
+        Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
+        Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
+        Content-Length: 0\r\n\
+        Connection: close\r\n\r\n"
+            .to_vec()
     }
 }
 

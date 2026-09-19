@@ -472,8 +472,8 @@ impl ProcessWatchdog {
 
         loop {
             tokio::select! {
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
+                res = shutdown.changed() => {
+                    if res.is_err() || *shutdown.borrow() {
                         info!("Process Watchdog background service stopping");
                         break;
                     }
@@ -667,9 +667,11 @@ mod tests {
 
     #[test]
     fn test_process_ignore_filter() {
-        let mut cfg = ProcessWatchdogConfig::default();
-        cfg.ignore_processes = vec!["nginx".to_string(), "/usr/sbin/sshd".to_string()];
-        cfg.ignore_users = vec!["root".to_string()];
+        let cfg = ProcessWatchdogConfig {
+            ignore_processes: vec!["nginx".to_string(), "/usr/sbin/sshd".to_string()],
+            ignore_users: vec!["root".to_string()],
+            ..Default::default()
+        };
 
         let filter = ProcessIgnoreFilter::new(&cfg);
 

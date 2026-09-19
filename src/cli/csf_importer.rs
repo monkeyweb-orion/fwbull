@@ -535,15 +535,15 @@ SYNFLOOD_BURST = "200"
 UNKNOWN_PERL_DIRECTIVE = "foobar"
 "#;
         let result = CsfParser::import_from_str(csf_sample);
-        assert_eq!(result.config.general.testing_mode, false);
+        assert!(!result.config.general.testing_mode);
         assert_eq!(result.config.general.testing_timeout_secs, 600);
         assert_eq!(result.config.ports.tcp_in.len(), 4);
-        assert_eq!(result.config.ports.icmp_in, true);
-        assert_eq!(result.config.ports.icmp_out, false);
+        assert!(result.config.ports.icmp_in);
+        assert!(!result.config.ports.icmp_out);
         assert_eq!(result.config.lfd.max_failures, 6);
         assert_eq!(result.config.lfd.failure_window_secs, 600);
         assert_eq!(result.config.lfd.perm_block_count, 4);
-        assert_eq!(result.config.synflood.enabled, true);
+        assert!(result.config.synflood.enabled);
         assert_eq!(result.config.synflood.rate, "150/s");
         assert_eq!(result.config.synflood.burst, 200);
 

@@ -59,6 +59,10 @@ on_unban = "python3 /etc/fwbull/plugins/discord_slack_notifier.py --action unban
 # Command executed when a port scan is detected
 on_portscan = "python3 /etc/fwbull/plugins/discord_slack_notifier.py --action portscan --ip {ip} --ports '{ports}' --reason '{reason}'"
 
+# Command executed when a process anomaly is detected (Netlink cn_proc)
+# Placeholders: {pid}, {name}, {exe}, {user}, {reason}, {killed}, {timestamp}
+on_process = "python3 /etc/fwbull/plugins/discord_slack_notifier.py --action process --pid {pid} --name '{name}' --exe '{exe}' --user '{user}' --reason '{reason}' --killed {killed} --timestamp {timestamp}"
+
 # Timeout per script execution (prevents slow or stuck scripts from hanging)
 script_timeout_secs = 10
 

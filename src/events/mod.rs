@@ -140,6 +140,7 @@ impl SecurityEvent {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn process_alert(
         pid: u32,
         name: impl Into<String>,
@@ -365,6 +366,7 @@ mod tests {
             Some("python3 alert.py --ip {ip} --service {service} --reason '{reason}' --ports '{ports}' --ts {timestamp}".to_string()),
             None,
             None,
+            Some("python3 proc_alert.py --pid {pid} --name '{name}' --exe '{exe}' --user '{user}' --killed {killed} --reason '{reason}'".to_string()),
             5,
             10,
         );
@@ -377,6 +379,29 @@ mod tests {
         assert!(formatted.contains("--reason 'IMAP auth fail'"));
         assert!(formatted.contains("--ports '143,993'"));
         assert!(formatted.contains(&format!("--ts {}", event.timestamp())));
+
+        // Test ProcessAlert event formatting
+        let proc_event = SecurityEvent::ProcessAlert {
+            pid: 4321,
+            name: "miner".to_string(),
+            exe_path: "/tmp/miner".to_string(),
+            username: "www-data".to_string(),
+            runtime_secs: 0,
+            rss_mb: 0,
+            reason: "Binary executed from forbidden directory '/tmp'".to_string(),
+            killed: true,
+            timestamp: 1700000000,
+        };
+
+        let proc_template = dispatcher.get_command_template(&proc_event).unwrap();
+        let proc_formatted = dispatcher.format_command(proc_template, &proc_event);
+
+        assert!(proc_formatted.contains("--pid 4321"));
+        assert!(proc_formatted.contains("--name 'miner'"));
+        assert!(proc_formatted.contains("--exe '/tmp/miner'"));
+        assert!(proc_formatted.contains("--user 'www-data'"));
+        assert!(proc_formatted.contains("--killed true"));
+        assert!(proc_formatted.contains("--reason 'Binary executed from forbidden directory \\'/tmp\\''"));
     }
 
     #[test]

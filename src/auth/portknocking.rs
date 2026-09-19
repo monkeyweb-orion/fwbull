@@ -228,17 +228,12 @@ impl PortKnockingWorker {
             }
         }
 
-        loop {
-            tokio::select! {
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
-                        info!("Port Knocking background worker stopping");
-                        break;
-                    }
-                }
+        while !*shutdown.borrow_and_update() {
+            if shutdown.changed().await.is_err() {
+                break;
             }
         }
-
+        info!("Port Knocking background worker stopping");
         Ok(())
     }
 

@@ -193,14 +193,19 @@ impl ClusterMeshWorker {
         // 2. Outbound Broadcast Loop
         loop {
             tokio::select! {
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
+                res = shutdown.changed() => {
+                    if res.is_err() || *shutdown.borrow() {
                         info!("Cluster Mesh worker stopping");
                         recv_task.abort();
                         break;
                     }
                 }
-                Ok(event) = bus_rx.recv() => {
+                event_res = bus_rx.recv() => {
+                    let event = match event_res {
+                        Ok(e) => e,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
                     // Filter events to broadcast
                     let cluster_action = match event {
                         SecurityEvent::TempBan { ip, service, ports, duration_secs, reason, .. } if self.config.sync_temp_bans => {

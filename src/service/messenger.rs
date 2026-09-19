@@ -176,8 +176,8 @@ impl MessengerService {
 
         loop {
             tokio::select! {
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
+                res = shutdown.changed() => {
+                    if res.is_err() || *shutdown.borrow() {
                         info!("Messenger HTTP service stopping");
                         break;
                     }
@@ -228,10 +228,12 @@ mod tests {
 
     #[test]
     fn test_render_html_page_content() {
-        let mut cfg = MessengerConfig::default();
-        cfg.title = "Blocked Client".to_string();
-        cfg.custom_message = "Your IP broke rules.".to_string();
-        cfg.support_email = "noc@corp.com".to_string();
+        let cfg = MessengerConfig {
+            title: "Blocked Client".to_string(),
+            custom_message: "Your IP broke rules.".to_string(),
+            support_email: "noc@corp.com".to_string(),
+            ..Default::default()
+        };
 
         let client_ip: IpAddr = "192.168.10.55".parse().unwrap();
         let html = MessengerService::render_html_page(&cfg, Some(client_ip));
@@ -244,10 +246,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_messenger_service_http_response() {
-        let mut cfg = MessengerConfig::default();
-        // Use random high test port
-        cfg.port = 18888;
-        cfg.title = "Test Block Notice".to_string();
+        let cfg = MessengerConfig {
+            port: 18888,
+            title: "Test Block Notice".to_string(),
+            ..Default::default()
+        };
 
         let service = MessengerService::new(cfg);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);

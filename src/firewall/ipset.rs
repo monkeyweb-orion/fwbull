@@ -250,12 +250,13 @@ mod tests {
             .await
             .unwrap();
 
-        let added = mock.added.lock().unwrap();
-        assert_eq!(added.len(), 1);
-        assert_eq!(added[0].0, "deny_ipv4");
-        assert_eq!(added[0].1, "192.168.1.100/32");
-        assert_eq!(added[0].2, None);
-        drop(added);
+        {
+            let added = mock.added.lock().unwrap();
+            assert_eq!(added.len(), 1);
+            assert_eq!(added[0].0, "deny_ipv4");
+            assert_eq!(added[0].1, "192.168.1.100/32");
+            assert_eq!(added[0].2, None);
+        }
 
         IpSetManager::remove_ip(&mock, "fwbull", "192.168.1.100/32", SetKind::Deny, None)
             .await
@@ -289,12 +290,13 @@ mod tests {
             .await
             .unwrap();
 
-        let added = mock.added.lock().unwrap();
-        assert_eq!(added.len(), 1);
-        assert_eq!(added[0].0, "port_ban_tcp_v4");
-        assert_eq!(added[0].1, "198.51.100.44 . 22");
-        assert_eq!(added[0].2, Some(1800));
-        drop(added);
+        {
+            let added = mock.added.lock().unwrap();
+            assert_eq!(added.len(), 1);
+            assert_eq!(added[0].0, "port_ban_tcp_v4");
+            assert_eq!(added[0].1, "198.51.100.44 . 22");
+            assert_eq!(added[0].2, Some(1800));
+        }
 
         IpSetManager::remove_port_ban(&mock, "fwbull", ip, 22, false)
             .await
