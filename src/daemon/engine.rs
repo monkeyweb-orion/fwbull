@@ -74,8 +74,8 @@ impl DaemonEngine {
         // Initialize AbuseIPDB Auto-Reporter
         super::subsystems::spawn_abuseipdb(&config, &event_bus, &shutdown_tx);
 
-        // Initialize Cloudflare Edge Synchronizer
-        super::subsystems::spawn_cloudflare(&config, &event_bus, &shutdown_tx);
+        // Initialize Cloudflare Edge Synchronizer & Origin Protection
+        super::subsystems::spawn_cloudflare(&config, &event_bus, &backend, &shutdown_tx);
 
         // Initialize GeoIP Background Periodic Auto-Updater
         super::subsystems::spawn_geoip_updater(&config, &backend);

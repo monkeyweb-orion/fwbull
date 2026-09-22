@@ -91,6 +91,8 @@ perm_block_window_secs = 86400
 #   { name = "xmlrpc-attack", regex = '(?P<ip>\S+) - - \[.*?\] "POST /xmlrpc\.php' },
 #   { name = "dotfile-probe", regex = '(?P<ip>\S+) - - \[.*?\] "GET /\.(?:env|git|aws)' }
 # ]
+# Optional: direct bans from this watcher specifically to a Cloudflare Zone ID
+# cloudflare_zone_id = "023e105f4ecef8ad9ca31a8372d0c353"
 
 # [[lfd.watchers]]
 # name = "proftpd"
@@ -237,13 +239,33 @@ path = "/metrics"
 [cloudflare]
 # Cloudflare Edge WAF & IP Access Rules sync
 enabled = false
+# Cloudflare API Token (recommended) with Zone/Account Firewall edit permissions
 api_token = ""
-zone_id = ""
+# Legacy API Key and Email (used only if api_token is empty)
+# api_key = ""
+# email = ""
+
+# Target Scope:
+# 1. account_id: If set, bans create Account-Level rules protecting ALL zones in 1 API call (recommended)
 account_id = ""
-mode = "block"
+# 2. zone_ids: List of specific zones to sync bans with in parallel
+zone_ids = []
+# 3. zone_id: Single zone ID (legacy backward-compatibility)
+zone_id = ""
+
+mode = "block" # "block", "challenge", "js_challenge", "managed_challenge"
 sync_temp_bans = true
 sync_perm_bans = true
 timeout_secs = 10
+state_file = "/var/lib/fwbull/cloudflare_rules.json"
+
+[cloudflare.origin_protection]
+# Direct-to-Origin bypass protection: restrict web ports exclusively to official Cloudflare proxy IPs
+enabled = false
+web_ports = [80, 443]
+auto_update_ips = true
+update_interval_hours = 168
+cache_path = "/var/lib/fwbull/cloudflare_ips.cache"
 
 [api]
 # Embedded Admin REST API server for control panels (cPanel/DirectAdmin/Cockpit)

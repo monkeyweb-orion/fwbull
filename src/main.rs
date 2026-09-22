@@ -1,6 +1,7 @@
 use clap::Parser;
 use fwbull::cli::handlers::{
-    display_status, handle_cluster_command, restart_firewall, start_firewall, stop_firewall,
+    display_status, handle_cloudflare_command, handle_cluster_command, restart_firewall,
+    start_firewall, stop_firewall,
 };
 use fwbull::cli::{Cli, Commands};
 use fwbull::config::FwConfig;
@@ -187,7 +188,10 @@ async fn main() -> anyhow::Result<()> {
                 let script = RulesetBuilder::build_with_geoip(&config, geoip_db.as_ref());
                 println!("{}", script);
             } else {
-                let exists = backend.table_exists("inet", table_name).await.unwrap_or(false);
+                let exists = backend
+                    .table_exists("inet", table_name)
+                    .await
+                    .unwrap_or(false);
                 if !exists {
                     eprintln!(
                         "Firewall table inet {} is not loaded in kernel. Run 'fwbull start' to activate.",
@@ -210,7 +214,9 @@ async fn main() -> anyhow::Result<()> {
             info!("Listing active sets for table inet {}...", table_name);
             let allow_v4 = backend.list_set("inet", table_name, "allow_ipv4").await?;
             let deny_v4 = backend.list_set("inet", table_name, "deny_ipv4").await?;
-            let temp_v4 = backend.list_set("inet", table_name, "temp_deny_ipv4").await?;
+            let temp_v4 = backend
+                .list_set("inet", table_name, "temp_deny_ipv4")
+                .await?;
             println!("--- ALLOW IPV4 ---\n{:?}", allow_v4);
             println!("--- DENY IPV4 ---\n{:?}", deny_v4);
             println!("--- TEMP DENY IPV4 ---\n{:?}", temp_v4);
@@ -300,6 +306,9 @@ async fn main() -> anyhow::Result<()> {
                 fwbull::cli::threat::handle_threat_sync(&backend, &config).await?;
             }
         },
+        Some(Commands::Cloudflare { subcommand }) => {
+            handle_cloudflare_command(&subcommand, &backend, &config).await?;
+        }
         None => {
             display_status(&backend, &config).await?;
         }

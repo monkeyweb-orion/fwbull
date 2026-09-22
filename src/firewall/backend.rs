@@ -75,6 +75,29 @@ pub trait FirewallBackend: Send + Sync {
         }
         self.apply_ruleset(&transaction).await
     }
+
+    /// Atomically flush and repopulate Cloudflare Origin sets
+    async fn reload_cloudflare_origin_sets(
+        &self,
+        config: &crate::config::FwConfig,
+        v4_subnets: &[ipnet::Ipv4Net],
+        v6_subnets: &[ipnet::Ipv6Net],
+    ) -> Result<CommandOutput> {
+        let transaction = crate::firewall::ruleset::RulesetBuilder::build_cloudflare_origin_reload_transaction(
+            config,
+            v4_subnets,
+            v6_subnets,
+        );
+        if transaction.trim().is_empty() {
+            return Ok(CommandOutput {
+                success: true,
+                stdout: String::new(),
+                stderr: String::new(),
+                status_code: Some(0),
+            });
+        }
+        self.apply_ruleset(&transaction).await
+    }
 }
 
 #[derive(Debug, Clone)]

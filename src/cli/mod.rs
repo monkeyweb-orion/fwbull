@@ -127,6 +127,31 @@ pub enum Commands {
         #[command(subcommand)]
         subcommand: ThreatCommands,
     },
+    /// Cloudflare Edge WAF sync, multi-zone rules, and Origin Protection management
+    Cloudflare {
+        #[command(subcommand)]
+        subcommand: CloudflareCommands,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum CloudflareCommands {
+    /// Inspect Cloudflare Edge WAF status, configured targets, and persistent state
+    Status,
+    /// Test connection and verify API token / credentials validity
+    Test,
+    /// List active edge rules currently persisted and synced
+    #[command(alias = "list")]
+    ListRules,
+    /// Purge all active edge rules created by fwbull and reset state file
+    Purge {
+        /// Confirm purging without interactive prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Force immediate download and reload of Cloudflare Origin Protection IP ranges
+    #[command(alias = "sync-origin")]
+    UpdateOrigin,
 }
 
 #[derive(Subcommand, Debug, Clone)]

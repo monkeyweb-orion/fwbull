@@ -374,6 +374,9 @@ pub struct CustomWatcherConfig {
     pub temp_ban_secs: u64,
     #[serde(default)]
     pub rules: Vec<CustomRuleConfig>,
+    /// Optional Cloudflare Zone ID to direct bans from this watcher exclusively to this zone
+    #[serde(default)]
+    pub cloudflare_zone_id: Option<String>,
 }
 
 impl CustomWatcherConfig {
@@ -1472,6 +1475,58 @@ impl Default for AbuseIpDbConfig {
     }
 }
 
+/// Cloudflare Inbound Origin Cloaking configuration
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CloudflareOriginConfig {
+    /// Enable restriction of web ports exclusively to Cloudflare proxies
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    /// Web ports to restrict to Cloudflare proxies (default: [80, 443])
+    #[serde(default = "default_cloudflare_web_ports")]
+    pub web_ports: Vec<u16>,
+
+    /// Auto-update Cloudflare IPv4 and IPv6 subnets
+    #[serde(default = "default_true")]
+    pub auto_update_ips: bool,
+
+    /// Interval in hours to refresh Cloudflare IP lists (default: 168 hours / 1 week)
+    #[serde(default = "default_cloudflare_update_interval_hours")]
+    pub update_interval_hours: u64,
+
+    /// Cache file path for Cloudflare subnets
+    #[serde(default = "default_cloudflare_cache_path")]
+    pub cache_path: PathBuf,
+}
+
+fn default_cloudflare_web_ports() -> Vec<u16> {
+    vec![80, 443]
+}
+
+fn default_cloudflare_update_interval_hours() -> u64 {
+    168
+}
+
+fn default_cloudflare_cache_path() -> PathBuf {
+    PathBuf::from("/var/lib/fwbull/cloudflare_ips.cache")
+}
+
+fn default_cloudflare_state_file() -> PathBuf {
+    PathBuf::from("/var/lib/fwbull/cloudflare_rules.json")
+}
+
+impl Default for CloudflareOriginConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            web_ports: default_cloudflare_web_ports(),
+            auto_update_ips: true,
+            update_interval_hours: default_cloudflare_update_interval_hours(),
+            cache_path: default_cloudflare_cache_path(),
+        }
+    }
+}
+
 /// Cloudflare Edge WAF & IP Access Rules configuration
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CloudflareConfig {
@@ -1491,11 +1546,15 @@ pub struct CloudflareConfig {
     #[serde(default)]
     pub email: String,
 
-    /// Target Cloudflare Zone ID (for zone-level rules)
+    /// Target Cloudflare Zone ID (legacy single-zone target)
     #[serde(default)]
     pub zone_id: String,
 
-    /// Target Cloudflare Account ID (for account-level rules)
+    /// Target Cloudflare Zone IDs (multi-zone parallel synchronization)
+    #[serde(default)]
+    pub zone_ids: Vec<String>,
+
+    /// Target Cloudflare Account ID (for account-level rules protecting all zones)
     #[serde(default)]
     pub account_id: String,
 
@@ -1514,6 +1573,14 @@ pub struct CloudflareConfig {
     /// API request timeout in seconds
     #[serde(default = "default_cloudflare_timeout")]
     pub timeout_secs: u64,
+
+    /// Persistent state file tracking active Cloudflare edge rules
+    #[serde(default = "default_cloudflare_state_file")]
+    pub state_file: PathBuf,
+
+    /// Inbound origin cloaking configuration (restricting web ports to Cloudflare proxies)
+    #[serde(default)]
+    pub origin_protection: CloudflareOriginConfig,
 }
 
 fn default_cloudflare_mode() -> String {
@@ -1532,11 +1599,14 @@ impl Default for CloudflareConfig {
             api_key: String::new(),
             email: String::new(),
             zone_id: String::new(),
+            zone_ids: Vec::new(),
             account_id: String::new(),
             mode: default_cloudflare_mode(),
             sync_temp_bans: true,
             sync_perm_bans: true,
             timeout_secs: default_cloudflare_timeout(),
+            state_file: default_cloudflare_state_file(),
+            origin_protection: CloudflareOriginConfig::default(),
         }
     }
 }
@@ -1544,6 +1614,15 @@ impl Default for CloudflareConfig {
 impl CloudflareConfig {
     pub fn timeout(&self) -> Duration {
         Duration::from_secs(self.timeout_secs)
+    }
+
+    /// Resolve all target zone IDs (merging zone_ids and legacy zone_id)
+    pub fn resolved_zone_ids(&self) -> Vec<String> {
+        let mut ids = self.zone_ids.clone();
+        if !self.zone_id.is_empty() && !ids.contains(&self.zone_id) {
+            ids.push(self.zone_id.clone());
+        }
+        ids
     }
 }
 
@@ -2105,6 +2184,81 @@ mod tests {
         assert_eq!(cfg.ports.tcp_deny_out, vec![PortRange::single(25), PortRange::single(465)]);
         assert_eq!(cfg.ports.udp_deny_out, vec![PortRange::single(1900)]);
         assert!(cfg.ports.filter_outbound);
+    }
+
+    #[test]
+    fn test_cloudflare_multi_zone_and_account_config() {
+        let toml_str = r#"
+        [cloudflare]
+        enabled = true
+        api_token = "secret-token-123"
+        account_id = "acc_456"
+        zone_ids = ["zone_1", "zone_2"]
+        zone_id = "zone_legacy"
+        mode = "challenge"
+        sync_temp_bans = true
+        sync_perm_bans = false
+        timeout_secs = 25
+        state_file = "/tmp/cf_state.json"
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.cloudflare.enabled);
+        assert_eq!(cfg.cloudflare.api_token, "secret-token-123");
+        assert_eq!(cfg.cloudflare.account_id, "acc_456");
+        assert_eq!(cfg.cloudflare.mode, "challenge");
+        assert!(!cfg.cloudflare.sync_perm_bans);
+        assert_eq!(cfg.cloudflare.timeout_secs, 25);
+        assert_eq!(cfg.cloudflare.state_file, PathBuf::from("/tmp/cf_state.json"));
+
+        let resolved = cfg.cloudflare.resolved_zone_ids();
+        assert_eq!(resolved, vec!["zone_1", "zone_2", "zone_legacy"]);
+    }
+
+    #[test]
+    fn test_cloudflare_watcher_zone_id_config() {
+        let toml_str = r#"
+        [[lfd.watchers]]
+        name = "nginx-site-a"
+        log_path = "/var/log/nginx/site_a.log"
+        cloudflare_zone_id = "zone_site_a"
+        rules = [
+            { name = "wp-login", regex = '(?P<ip>\S+) - POST /wp-login' }
+        ]
+
+        [[lfd.watchers]]
+        name = "nginx-generic"
+        log_path = "/var/log/nginx/generic.log"
+        rules = [
+            { name = "probe", regex = '(?P<ip>\S+) - GET /env' }
+        ]
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert_eq!(cfg.lfd.watchers.len(), 2);
+        assert_eq!(cfg.lfd.watchers[0].name, "nginx-site-a");
+        assert_eq!(cfg.lfd.watchers[0].cloudflare_zone_id.as_deref(), Some("zone_site_a"));
+        assert_eq!(cfg.lfd.watchers[1].name, "nginx-generic");
+        assert_eq!(cfg.lfd.watchers[1].cloudflare_zone_id, None);
+    }
+
+    #[test]
+    fn test_cloudflare_origin_protection_config() {
+        let toml_str = r#"
+        [cloudflare.origin_protection]
+        enabled = true
+        web_ports = [80, 443, 8443]
+        auto_update_ips = true
+        update_interval_hours = 72
+        cache_path = "/tmp/cf_ips.cache"
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.cloudflare.origin_protection.enabled);
+        assert_eq!(cfg.cloudflare.origin_protection.web_ports, vec![80, 443, 8443]);
+        assert!(cfg.cloudflare.origin_protection.auto_update_ips);
+        assert_eq!(cfg.cloudflare.origin_protection.update_interval_hours, 72);
+        assert_eq!(cfg.cloudflare.origin_protection.cache_path, PathBuf::from("/tmp/cf_ips.cache"));
     }
 }
 

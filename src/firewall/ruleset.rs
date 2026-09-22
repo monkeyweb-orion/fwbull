@@ -104,6 +104,35 @@ impl RulesetBuilder {
         out
     }
 
+    pub fn build_cloudflare_origin_reload_transaction(
+        config: &FwConfig,
+        v4_subnets: &[ipnet::Ipv4Net],
+        v6_subnets: &[ipnet::Ipv6Net],
+    ) -> String {
+        let table_name = &config.network.table_name;
+        let mut out = String::with_capacity(2048);
+
+        if !config.cloudflare.origin_protection.enabled {
+            return out;
+        }
+
+        writeln!(out, "flush set inet {} cf_proxies_v4", table_name).unwrap();
+        let v4_strs: Vec<String> = v4_subnets.iter().map(|ip| ip.to_string()).collect();
+        if !v4_strs.is_empty() {
+            writeln!(out, "add element inet {} cf_proxies_v4 {{ {} }}", table_name, v4_strs.join(", ")).unwrap();
+        }
+
+        if config.network.enable_ipv6 {
+            writeln!(out, "flush set inet {} cf_proxies_v6", table_name).unwrap();
+            let v6_strs: Vec<String> = v6_subnets.iter().map(|ip| ip.to_string()).collect();
+            if !v6_strs.is_empty() {
+                writeln!(out, "add element inet {} cf_proxies_v6 {{ {} }}", table_name, v6_strs.join(", ")).unwrap();
+            }
+        }
+
+        out
+    }
+
     pub fn build_with_geoip(config: &FwConfig, geoip_db: Option<&GeoIpDatabase>) -> String {
         let table_name = &config.network.table_name;
         let mut out = String::with_capacity(4096);
@@ -198,6 +227,15 @@ impl RulesetBuilder {
             writeln!(out, "    }}").unwrap();
         }
 
+        if config.cloudflare.origin_protection.enabled {
+            writeln!(out, "    # Cloudflare Origin Cloaking Proxies").unwrap();
+            writeln!(out, "    set cf_proxies_v4 {{").unwrap();
+            writeln!(out, "        type ipv4_addr").unwrap();
+            writeln!(out, "        flags interval").unwrap();
+            writeln!(out, "        auto-merge").unwrap();
+            writeln!(out, "    }}").unwrap();
+        }
+
         if config.network.enable_ipv6 {
             writeln!(out, "    set allow_ipv6 {{").unwrap();
             writeln!(out, "        type ipv6_addr").unwrap();
@@ -231,7 +269,6 @@ impl RulesetBuilder {
             writeln!(out, "        flags interval").unwrap();
             writeln!(out, "        auto-merge").unwrap();
             writeln!(out, "    }}").unwrap();
-
 
             if config.geoip.enabled {
                 if !config.geoip.cc_deny.is_empty() {
@@ -267,6 +304,15 @@ impl RulesetBuilder {
                 writeln!(out, "        type ipv6_addr").unwrap();
                 writeln!(out, "        flags interval").unwrap();
                 Self::render_set_elements(&mut out, &config.cluster_profile.nodes, true);
+                writeln!(out, "    }}").unwrap();
+            }
+
+            if config.cloudflare.origin_protection.enabled {
+                writeln!(out, "    # Cloudflare Origin Cloaking Proxies (IPv6)").unwrap();
+                writeln!(out, "    set cf_proxies_v6 {{").unwrap();
+                writeln!(out, "        type ipv6_addr").unwrap();
+                writeln!(out, "        flags interval").unwrap();
+                writeln!(out, "        auto-merge").unwrap();
                 writeln!(out, "    }}").unwrap();
             }
         }
@@ -343,6 +389,16 @@ impl RulesetBuilder {
                         writeln!(out, "        tcp dport {} ip6 saddr != @cc_port_{}_v6 drop", ports_str, idx).unwrap();
                     }
                 }
+            }
+        }
+
+        // Cloudflare Origin Protection (Restrict web ports to Cloudflare proxies)
+        if config.cloudflare.origin_protection.enabled && !config.cloudflare.origin_protection.web_ports.is_empty() {
+            let web_ports_str = Self::format_u16_ports(&config.cloudflare.origin_protection.web_ports);
+            writeln!(out, "        # Cloudflare Origin Protection (Restrict web ports to Cloudflare proxies)").unwrap();
+            writeln!(out, "        tcp dport {} ip saddr != @cf_proxies_v4 drop", web_ports_str).unwrap();
+            if config.network.enable_ipv6 {
+                writeln!(out, "        tcp dport {} ip6 saddr != @cf_proxies_v6 drop", web_ports_str).unwrap();
             }
         }
 
@@ -639,6 +695,15 @@ impl RulesetBuilder {
             format!("{{ {} }}", items.join(", "))
         }
     }
+
+    fn format_u16_ports(ports: &[u16]) -> String {
+        if ports.len() == 1 {
+            ports[0].to_string()
+        } else {
+            let items: Vec<String> = ports.iter().map(|p| p.to_string()).collect();
+            format!("{{ {} }}", items.join(", "))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -833,6 +898,41 @@ mod tests {
         assert!(ruleset.contains("ip protocol icmp icmp type echo-request accept"));
         assert!(ruleset.contains("tcp dport { 22, 53 } accept"));
         assert!(ruleset.contains("udp dport 53 accept"));
+    }
+
+    #[test]
+    fn test_cloudflare_origin_protection_ruleset() {
+        let mut cfg = FwConfig::default();
+        cfg.cloudflare.origin_protection.enabled = true;
+        cfg.cloudflare.origin_protection.web_ports = vec![80, 443];
+        cfg.network.enable_ipv6 = true;
+
+        let ruleset = RulesetBuilder::build(&cfg);
+
+        // Check set declarations
+        assert!(ruleset.contains("set cf_proxies_v4 {"));
+        assert!(ruleset.contains("set cf_proxies_v6 {"));
+
+        // Check input chain restriction
+        assert!(ruleset.contains("tcp dport { 80, 443 } ip saddr != @cf_proxies_v4 drop"));
+        assert!(ruleset.contains("tcp dport { 80, 443 } ip6 saddr != @cf_proxies_v6 drop"));
+    }
+
+    #[test]
+    fn test_cloudflare_origin_reload_transaction() {
+        let mut cfg = FwConfig::default();
+        cfg.network.table_name = "fwbull".to_string();
+        cfg.cloudflare.origin_protection.enabled = true;
+        cfg.network.enable_ipv6 = true;
+
+        let v4 = vec!["173.245.48.0/20".parse().unwrap()];
+        let v6 = vec!["2400:cb00::/32".parse().unwrap()];
+
+        let tx = RulesetBuilder::build_cloudflare_origin_reload_transaction(&cfg, &v4, &v6);
+        assert!(tx.contains("flush set inet fwbull cf_proxies_v4"));
+        assert!(tx.contains("add element inet fwbull cf_proxies_v4 { 173.245.48.0/20 }"));
+        assert!(tx.contains("flush set inet fwbull cf_proxies_v6"));
+        assert!(tx.contains("add element inet fwbull cf_proxies_v6 { 2400:cb00::/32 }"));
     }
 }
 

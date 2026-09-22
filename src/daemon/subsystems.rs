@@ -220,20 +220,39 @@ pub fn spawn_abuseipdb(
     }
 }
 
-pub fn spawn_cloudflare(
+pub fn spawn_cloudflare<B: FirewallBackend + Clone + 'static>(
     config: &FwConfig,
     event_bus: &EventBus,
+    backend: &B,
     shutdown_tx: &watch::Sender<bool>,
 ) {
     if config.cloudflare.enabled {
         info!("Initializing Cloudflare Edge WAF synchronizer worker...");
-        let cf_reporter = crate::edge::CloudflareReporter::new(
+        let mut watcher_zones = std::collections::HashMap::new();
+        for watcher in &config.lfd.watchers {
+            if let Some(ref zone_id) = watcher.cloudflare_zone_id {
+                watcher_zones.insert(watcher.name.clone(), zone_id.clone());
+            }
+        }
+        let cf_reporter = crate::edge::CloudflareReporter::with_watcher_zones(
             config.cloudflare.clone(),
             event_bus.clone(),
+            watcher_zones,
         );
         let shutdown_rx = shutdown_tx.subscribe();
         tokio::spawn(async move {
             cf_reporter.run(shutdown_rx).await;
+        });
+    }
+
+    if config.cloudflare.origin_protection.enabled {
+        info!("Initializing Cloudflare Origin Protection syncer...");
+        let syncer = crate::edge::CloudflareOriginSyncer::new(config.cloudflare.origin_protection.clone());
+        let syncer_backend = backend.clone();
+        let syncer_cfg = config.clone();
+        let shutdown_rx = shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            syncer.run_periodic_sync(syncer_cfg, syncer_backend, shutdown_rx).await;
         });
     }
 }

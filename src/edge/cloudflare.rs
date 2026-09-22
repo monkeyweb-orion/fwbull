@@ -38,6 +38,12 @@ pub struct CloudflareResponse<T> {
     pub errors: Vec<CfError>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenVerifyResult {
+    pub id: Option<String>,
+    pub status: String,
+}
+
 #[derive(Clone)]
 pub struct CloudflareClient {
     config: CloudflareConfig,
@@ -58,24 +64,6 @@ impl CloudflareClient {
         }
     }
 
-    /// Build base URL for IP Access Rules (Zone or Account level)
-    fn get_endpoint_url(&self) -> String {
-        if !self.config.zone_id.is_empty() {
-            format!(
-                "https://api.cloudflare.com/client/v4/zones/{}/firewall/access_rules/rules",
-                self.config.zone_id
-            )
-        } else if !self.config.account_id.is_empty() {
-            format!(
-                "https://api.cloudflare.com/client/v4/accounts/{}/firewall/access_rules/rules",
-                self.config.account_id
-            )
-        } else {
-            // User-level rule endpoint
-            "https://api.cloudflare.com/client/v4/user/firewall/access_rules/rules".to_string()
-        }
-    }
-
     /// Attach authentication headers (API Token or X-Auth-Key/Email)
     fn apply_auth(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         if !self.config.api_token.is_empty() {
@@ -89,13 +77,96 @@ impl CloudflareClient {
         }
     }
 
-    /// Create an IP Access Rule on Cloudflare edge
-    pub async fn add_ip_rule(&self, ip: &str, reason: &str) -> anyhow::Result<String> {
-        let target_type = if ip.contains(':') {
+    fn make_target_type(ip: &str) -> &'static str {
+        if ip.contains(':') {
             if ip.contains('/') { "ip_range" } else { "ip6" }
         } else {
             if ip.contains('/') { "ip_range" } else { "ip" }
-        };
+        }
+    }
+
+    /// Create an IP Access Rule for a specific Zone
+    pub async fn add_ip_rule_zone(&self, zone_id: &str, ip: &str, reason: &str) -> anyhow::Result<String> {
+        let url = format!(
+            "https://api.cloudflare.com/client/v4/zones/{}/firewall/access_rules/rules",
+            zone_id
+        );
+        self.send_add_ip_rule(&url, ip, reason, &format!("zone {}", zone_id)).await
+    }
+
+    /// Delete an IP Access Rule from a specific Zone
+    pub async fn delete_ip_rule_zone(&self, zone_id: &str, rule_id: &str) -> anyhow::Result<()> {
+        let url = format!(
+            "https://api.cloudflare.com/client/v4/zones/{}/firewall/access_rules/rules/{}",
+            zone_id, rule_id
+        );
+        self.send_delete_rule(&url, rule_id, &format!("zone {}", zone_id)).await
+    }
+
+    /// Create an IP Access Rule at the Account level (protecting all zones under account)
+    pub async fn add_ip_rule_account(&self, account_id: &str, ip: &str, reason: &str) -> anyhow::Result<String> {
+        let url = format!(
+            "https://api.cloudflare.com/client/v4/accounts/{}/firewall/access_rules/rules",
+            account_id
+        );
+        self.send_add_ip_rule(&url, ip, reason, &format!("account {}", account_id)).await
+    }
+
+    /// Delete an IP Access Rule from the Account level
+    pub async fn delete_ip_rule_account(&self, account_id: &str, rule_id: &str) -> anyhow::Result<()> {
+        let url = format!(
+            "https://api.cloudflare.com/client/v4/accounts/{}/firewall/access_rules/rules/{}",
+            account_id, rule_id
+        );
+        self.send_delete_rule(&url, rule_id, &format!("account {}", account_id)).await
+    }
+
+    /// Delete a rule based on target metadata ("zone" or "account")
+    pub async fn delete_rule_by_target(&self, target_type: &str, target_id: &str, rule_id: &str) -> anyhow::Result<()> {
+        match target_type {
+            "account" => self.delete_ip_rule_account(target_id, rule_id).await,
+            "zone" => self.delete_ip_rule_zone(target_id, rule_id).await,
+            _ => self.delete_ip_rule(rule_id).await,
+        }
+    }
+
+    /// Legacy endpoint resolution for fallback add
+    fn get_default_endpoint_url(&self) -> String {
+        if !self.config.account_id.is_empty() {
+            format!(
+                "https://api.cloudflare.com/client/v4/accounts/{}/firewall/access_rules/rules",
+                self.config.account_id
+            )
+        } else if !self.config.zone_id.is_empty() {
+            format!(
+                "https://api.cloudflare.com/client/v4/zones/{}/firewall/access_rules/rules",
+                self.config.zone_id
+            )
+        } else if let Some(first_zone) = self.config.zone_ids.first() {
+            format!(
+                "https://api.cloudflare.com/client/v4/zones/{}/firewall/access_rules/rules",
+                first_zone
+            )
+        } else {
+            "https://api.cloudflare.com/client/v4/user/firewall/access_rules/rules".to_string()
+        }
+    }
+
+    /// Create an IP Access Rule using default configured target
+    pub async fn add_ip_rule(&self, ip: &str, reason: &str) -> anyhow::Result<String> {
+        let url = self.get_default_endpoint_url();
+        self.send_add_ip_rule(&url, ip, reason, "default target").await
+    }
+
+    /// Delete an IP Access Rule by rule ID using default configured target
+    pub async fn delete_ip_rule(&self, rule_id: &str) -> anyhow::Result<()> {
+        let base_url = self.get_default_endpoint_url();
+        let url = format!("{}/{}", base_url, rule_id);
+        self.send_delete_rule(&url, rule_id, "default target").await
+    }
+
+    async fn send_add_ip_rule(&self, url: &str, ip: &str, reason: &str, target_desc: &str) -> anyhow::Result<String> {
+        let target_type = Self::make_target_type(ip);
 
         let payload = CreateAccessRuleRequest {
             mode: self.config.mode.clone(),
@@ -106,11 +177,10 @@ impl CloudflareClient {
             notes: Some(format!("fwbull auto-ban: {}", reason)),
         };
 
-        let url = self.get_endpoint_url();
-        let req = self.http_client.post(&url).json(&payload);
+        let req = self.http_client.post(url).json(&payload);
         let req = self.apply_auth(req);
 
-        debug!("Submitting Cloudflare IP Access Rule for {} to {}", ip, url);
+        debug!("Submitting Cloudflare IP Access Rule for {} to {} ({})", ip, url, target_desc);
         let resp = req.send().await.map_err(|e| {
             anyhow::anyhow!("Cloudflare API request failed for {}: {}", ip, e)
         })?;
@@ -136,8 +206,8 @@ impl CloudflareClient {
 
         if let Some(res) = body.result {
             info!(
-                "Successfully created Cloudflare edge rule {} for IP {} (mode: {})",
-                res.id, ip, res.mode
+                "Successfully created Cloudflare edge rule {} for IP {} on {} (mode: {})",
+                res.id, ip, target_desc, res.mode
             );
             Ok(res.id)
         } else {
@@ -145,12 +215,8 @@ impl CloudflareClient {
         }
     }
 
-    /// Delete an IP Access Rule by its Cloudflare rule ID
-    pub async fn delete_ip_rule(&self, rule_id: &str) -> anyhow::Result<()> {
-        let base_url = self.get_endpoint_url();
-        let url = format!("{}/{}", base_url, rule_id);
-
-        let req = self.http_client.delete(&url);
+    async fn send_delete_rule(&self, url: &str, rule_id: &str, target_desc: &str) -> anyhow::Result<()> {
+        let req = self.http_client.delete(url);
         let req = self.apply_auth(req);
 
         let resp = req.send().await.map_err(|e| {
@@ -170,14 +236,69 @@ impl CloudflareClient {
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(anyhow::anyhow!(
-                "Cloudflare delete rule error (HTTP {}): {}",
+                "Cloudflare delete rule error on {} (HTTP {}): {}",
+                target_desc,
                 status,
                 err_msgs
             ));
         }
 
-        info!("Successfully removed Cloudflare edge rule {}", rule_id);
+        info!("Successfully removed Cloudflare edge rule {} from {}", rule_id, target_desc);
         Ok(())
+    }
+
+    /// Test connection and verify API token / credentials validity
+    pub async fn test_connection(&self) -> anyhow::Result<String> {
+        let (url, is_verify_endpoint) = if !self.config.api_token.is_empty() {
+            ("https://api.cloudflare.com/client/v4/user/tokens/verify", true)
+        } else if !self.config.api_key.is_empty() && !self.config.email.is_empty() {
+            ("https://api.cloudflare.com/client/v4/user", false)
+        } else {
+            return Err(anyhow::anyhow!("No Cloudflare credentials configured (provide api_token or api_key + email)"));
+        };
+
+        let req = self.http_client.get(url);
+        let req = self.apply_auth(req);
+
+        let resp = req.send().await.map_err(|e| {
+            anyhow::anyhow!("Failed to connect to Cloudflare API: {}", e)
+        })?;
+
+        let status = resp.status();
+        if is_verify_endpoint {
+            let body: CloudflareResponse<TokenVerifyResult> = resp.json().await.map_err(|e| {
+                anyhow::anyhow!("Failed to parse token verification response: {}", e)
+            })?;
+
+            if status.is_success() && body.success {
+                let token_status = body.result.map(|r| r.status).unwrap_or_else(|| "active".to_string());
+                Ok(format!("Token verification successful (Status: {})", token_status))
+            } else {
+                let err_msgs = body
+                    .errors
+                    .iter()
+                    .map(|e| format!("{}: {}", e.code, e.message))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(anyhow::anyhow!("Cloudflare token invalid (HTTP {}): {}", status, err_msgs))
+            }
+        } else {
+            let body: CloudflareResponse<serde_json::Value> = resp.json().await.map_err(|e| {
+                anyhow::anyhow!("Failed to parse user response: {}", e)
+            })?;
+
+            if status.is_success() && body.success {
+                Ok("Authentication successful (Legacy API Key)".to_string())
+            } else {
+                let err_msgs = body
+                    .errors
+                    .iter()
+                    .map(|e| format!("{}: {}", e.code, e.message))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(anyhow::anyhow!("Cloudflare authentication failed (HTTP {}): {}", status, err_msgs))
+            }
+        }
     }
 }
 
@@ -201,6 +322,14 @@ mod tests {
         assert!(json.contains(r#""target":"ip""#));
         assert!(json.contains(r#""value":"198.51.100.25""#));
         assert!(json.contains(r#""notes":"fwbull auto-ban: SSH brute-force""#));
+    }
+
+    #[test]
+    fn test_target_type_resolution() {
+        assert_eq!(CloudflareClient::make_target_type("192.0.2.1"), "ip");
+        assert_eq!(CloudflareClient::make_target_type("192.0.2.0/24"), "ip_range");
+        assert_eq!(CloudflareClient::make_target_type("2001:db8::1"), "ip6");
+        assert_eq!(CloudflareClient::make_target_type("2001:db8::/64"), "ip_range");
     }
 
     #[test]
