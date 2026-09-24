@@ -17,6 +17,9 @@ fwbull \- High-performance, resource-efficient host firewall for Linux using nft
 \fB\-c\fR, \fB\-\-config\fR \fIFILE\fR
 Path to configuration file (defaults to \fI/etc/fwbull/fwbull.toml\fR or \fI./fwbull.toml\fR).
 .TP
+\fB\-D\fR, \fB\-\-conf\-dir\fR \fIDIR\fR
+Path to modular configuration drop-in directory (defaults to \fIconf.d\fR adjacent to configuration file or \fI/etc/fwbull/conf.d\fR).
+.TP
 \fB\-s\fR, \fB\-\-status\fR
 Quickly display current firewall status and set element summaries.
 .SH QUICK FLAGS

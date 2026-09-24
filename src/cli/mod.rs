@@ -22,6 +22,10 @@ pub struct Cli {
     #[arg(short, long, value_name = "FILE")]
     pub config: Option<PathBuf>,
 
+    /// Path to modular configuration directory (default: conf.d adjacent to config file or /etc/fwbull/conf.d)
+    #[arg(short = 'D', long = "conf-dir", value_name = "DIR")]
+    pub conf_dir: Option<PathBuf>,
+
     /// Quick flag to permanently deny an IP (e.g. -d 192.0.2.1 [comment])
     #[arg(short = 'd', long = "deny", value_names = &["IP", "COMMENT"], num_args = 1..=2)]
     pub deny: Option<Vec<String>>,

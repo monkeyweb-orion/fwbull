@@ -98,6 +98,9 @@ fn test_all_production_profiles_parse_successfully() {
             );
             let cfg = config.unwrap();
             assert!(!cfg.network.table_name.is_empty(), "Table name must not be empty in {:?}", path);
+            if path.file_name().and_then(|s| s.to_str()) == Some("03-kubernetes-docker-container.toml") {
+                assert!(cfg.containers.enabled, "03-kubernetes-docker-container.toml must explicitly enable containers");
+            }
         }
     }
 

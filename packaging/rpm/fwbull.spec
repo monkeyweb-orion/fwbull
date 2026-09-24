@@ -32,6 +32,7 @@ install -D -m 0644 man/fwbull.8 %{buildroot}%{_mandir}/man8/fwbull.8
 install -D -m 0644 man/fwbull.toml.5 %{buildroot}%{_mandir}/man5/fwbull.toml.5
 
 # Directories
+install -d -m 0700 %{buildroot}%{_sysconfdir}/fwbull/conf.d
 install -d -m 0700 %{buildroot}%{_localstatedir}/lib/fwbull
 install -d -m 0700 %{buildroot}%{_localstatedir}/log/fwbull
 
@@ -52,6 +53,7 @@ install -d %{buildroot}%{_datadir}/fish/vendor_completions.d
 %{_sbindir}/fwbulltop
 %{_sbindir}/fwbull-api
 %dir %attr(0700, root, root) %{_sysconfdir}/fwbull
+%dir %attr(0700, root, root) %{_sysconfdir}/fwbull/conf.d
 %config(noreplace) %attr(0600, root, root) %{_sysconfdir}/fwbull/fwbull.toml
 %dir %attr(0700, root, root) %{_localstatedir}/lib/fwbull
 %dir %attr(0700, root, root) %{_localstatedir}/log/fwbull

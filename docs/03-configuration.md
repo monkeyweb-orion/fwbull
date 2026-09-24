@@ -43,6 +43,7 @@ log_prefix = "fwbull-drop: "
 | `testing_timeout_secs` | `integer` | `300` | Rollback duration in seconds (300s = 5 minutes). |
 | `log_dropped_packets` | `boolean` | `true` | Emits kernel log messages when unpermitted packets hit the drop rule. |
 | `log_prefix` | `string` | `"fwbull-drop: "` | Prefix appended to dropped packet log messages in `journald` and `/var/log/kern.log`. |
+| `conf_dir` | `string` | `None` | Optional custom path for modular configuration fragments (`*.toml`). When omitted, defaults to CLI `--conf-dir`, then `conf.d` adjacent to the main config, or `/etc/fwbull/conf.d`. |
 
 ---
 
@@ -537,5 +538,20 @@ sudo fwbull dry-run
 # Start the firewall
 sudo fwbull start
 ```
+
+---
+
+## 🧩 Modular Configurations (`conf.d/`)
+
+`fwbull` supports splitting complex firewall setups into clean, decoupled drop-in files stored in `/etc/fwbull/conf.d/*.toml` (or `./conf.d/*.toml` in local environments).
+
+### Merging Rules
+- **Lexicographical Ordering**: Files are parsed in alphabetical order (`10-web.toml`, `20-db.toml`, etc.).
+- **Recursive Table Merge**: Settings inside sections like `[ports]`, `[network]`, and `[synflood]` are combined.
+- **Automatic Array Deduplication**: Port lists (`tcp_in`, `udp_in`) and IP allowlists/denylists (`allow_ips`, `deny_ips`) are concatenated and deduplicated.
+- **Named Item Updates**: Arrays of tables with a `name` field (e.g. `[[threat_intel.feeds]]`, `[[process_watchdog.watchers]]`) update existing items or append new ones.
+- **Scalar Overrides**: The last declared scalar value (boolean, string, number) wins.
+
+Refer to [`examples/conf.d/`](../examples/conf.d/) for ready-to-use drop-in templates.
 
 

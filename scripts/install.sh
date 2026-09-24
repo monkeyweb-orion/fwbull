@@ -62,9 +62,9 @@ if [[ -f "$API_BIN_SRC" ]]; then
 fi
 
 # 5. Setup Configuration and Data Directories
-echo "[*] Setting up /etc/fwbull/, /var/lib/fwbull/ and /var/log/fwbull/..."
-mkdir -p /etc/fwbull /var/lib/fwbull /var/log/fwbull
-chmod 700 /etc/fwbull /var/lib/fwbull /var/log/fwbull 2>/dev/null || true
+echo "[*] Setting up /etc/fwbull/, /etc/fwbull/conf.d/, /var/lib/fwbull/ and /var/log/fwbull/..."
+mkdir -p /etc/fwbull /etc/fwbull/conf.d /var/lib/fwbull /var/log/fwbull
+chmod 700 /etc/fwbull /etc/fwbull/conf.d /var/lib/fwbull /var/log/fwbull 2>/dev/null || true
 
 if [[ ! -f /etc/fwbull/fwbull.toml ]]; then
     if [[ -f "$SCRIPT_DIR/fwbull.toml" ]]; then

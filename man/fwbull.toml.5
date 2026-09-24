@@ -18,6 +18,9 @@ Enables kernel logging for dropped incoming packets.
 .TP
 .B log_prefix \fR(\fIstring\fR, default: \fB"fwbull-drop: "\fR)
 Syslog / journald prefix attached to dropped packet log lines.
+.TP
+.B conf_dir \fR(\fIstring\fR, optional)
+Custom directory path for modular configuration fragments (*.toml). When omitted, fwbull checks CLI \fB\-\-conf\-dir\fR, then \fIconf.d\fR relative to the main configuration file, and finally \fI/etc/fwbull/conf.d\fR.
 
 .SS [ports]
 Specifies inbound and outbound allowed network ports, explicit deny rules, outbound filtering, and ICMP ping behavior.
@@ -217,6 +220,19 @@ IP address and port to bind the HTTP API.
 .TP
 .B auth_token \fR(\fIstring\fR)
 Bearer token required in HTTP \fBAuthorization\fR header.
+
+.SH MODULAR CONFIGURATION (conf.d)
+In addition to the primary configuration file, \fBfwbull\fR automatically discovers and loads modular configuration files ending in \fI.toml\fR from the \fIconf.d/\fR directory in lexicographical order (e.g. \fI10-web.toml\fR, \fI20-database.toml\fR).
+.PP
+During modular merge:
+.IP \(bu 2
+Tables and sections are recursively merged.
+.IP \(bu 2
+Arrays of ports and IP addresses are concatenated with automatic deduplication.
+.IP \(bu 2
+Array-of-tables with a \fBname\fR attribute (such as threat intelligence feeds and process watchers) update existing elements with the same name or append new ones.
+.IP \(bu 2
+Scalar settings (booleans, strings, integers) override previously loaded values.
 
 .SH SEE ALSO
 .BR fwbull (8),

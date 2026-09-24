@@ -13,38 +13,22 @@ pub struct TopCli {
     /// Path to configuration file (default: /etc/fwbull/fwbull.toml or ./fwbull.toml)
     #[arg(short, long, value_name = "FILE")]
     pub config: Option<PathBuf>,
-}
 
-fn find_config_path(cli_override: Option<PathBuf>) -> PathBuf {
-    if let Some(p) = cli_override {
-        return p;
-    }
-    let local = PathBuf::from("fwbull.toml");
-    if local.exists() {
-        return local;
-    }
-    let system = PathBuf::from("/etc/fwbull/fwbull.toml");
-    if system.exists() {
-        return system;
-    }
-    local
+    /// Path to modular configuration directory (default: conf.d adjacent to config file or /etc/fwbull/conf.d)
+    #[arg(short = 'D', long = "conf-dir", value_name = "DIR")]
+    pub conf_dir: Option<PathBuf>,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = TopCli::parse();
-    let config_path = find_config_path(cli.config);
 
-    let config = if config_path.exists() {
-        match FwConfig::from_file(&config_path) {
-            Ok(cfg) => cfg,
-            Err(e) => {
-                eprintln!("[-] Error: Failed to parse config at {:?}: {}", config_path, e);
-                std::process::exit(1);
-            }
+    let config = match FwConfig::load(cli.config.as_deref(), cli.conf_dir.as_deref()) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("[-] Error: Failed to parse configuration: {}", e);
+            std::process::exit(1);
         }
-    } else {
-        FwConfig::default()
     };
 
     fwbull::cli::tui::run_tui(config).await?;

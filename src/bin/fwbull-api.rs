@@ -22,6 +22,10 @@ struct CliArgs {
     #[arg(short, long, default_value = "/etc/fwbull/fwbull.toml")]
     config: PathBuf,
 
+    /// Path to modular configuration directory (default: conf.d adjacent to config file or /etc/fwbull/conf.d)
+    #[arg(short = 'D', long = "conf-dir")]
+    conf_dir: Option<PathBuf>,
+
     /// Bind address and port for the HTTP REST API (e.g. 127.0.0.1:8080 or 0.0.0.0:8080)
     #[arg(short, long)]
     bind: Option<String>,
@@ -71,14 +75,16 @@ async fn main() -> anyhow::Result<()> {
 
     let args = CliArgs::parse();
 
-    // Load configuration if available
-    let config = if args.config.exists() {
-        FwConfig::from_file(&args.config).unwrap_or_default()
-    } else if Path::new("fwbull.toml").exists() {
-        FwConfig::from_file("fwbull.toml").unwrap_or_default()
-    } else {
-        FwConfig::default()
-    };
+    // Load configuration if available (with conf.d support)
+    let config = FwConfig::load(
+        if args.config.exists() {
+            Some(&args.config)
+        } else {
+            None
+        },
+        args.conf_dir.as_deref(),
+    )
+    .unwrap_or_default();
 
     let env_bind = std::env::var("FWBULL_API_BIND").ok();
     let env_port = std::env::var("FWBULL_API_PORT")

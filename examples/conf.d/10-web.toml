@@ -1,0 +1,12 @@
+# ==============================================================================
+# 🌐 Modular Drop-in: Web Server Ingress (HTTP & HTTPS)
+# ==============================================================================
+# Adiciona portas públicas da Web e ativa proteção contra TCP SYN flood
+
+[ports]
+tcp_in = [80, 443]
+
+[synflood]
+enabled = true
+rate_per_second = 300
+burst_limit = 600

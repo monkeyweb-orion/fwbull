@@ -15,8 +15,57 @@ pub enum ConfigError {
     Io(PathBuf, #[source] std::io::Error),
     #[error("Failed to parse TOML configuration: {0}")]
     Parse(#[from] toml::de::Error),
+    #[error("Failed to parse TOML configuration in {0}: {1}")]
+    FileParse(PathBuf, String),
     #[error("Configuration validation error: {0}")]
     Validation(String),
+}
+
+/// Recursively merges `overlay` into `base` following fwbull modular configuration rules:
+/// - Tables are merged recursively.
+/// - Scalar values (String, Integer, Float, Boolean, Datetime) in `overlay` overwrite `base`.
+/// - Arrays are concatenated:
+///   - For primitive/scalar items, duplicates are avoided (`!base_arr.contains(item)`).
+///   - For table items with a `"name"` property (e.g. custom watchers, feeds), if an item with the same
+///     name exists in `base_arr`, it is deep-merged; otherwise it is appended.
+///   - For other items, if an identical item is not already present, it is appended.
+pub fn merge_toml_values(base: &mut toml::Value, overlay: toml::Value) {
+    match (base, overlay) {
+        (toml::Value::Table(base_table), toml::Value::Table(overlay_table)) => {
+            for (key, overlay_val) in overlay_table {
+                if let Some(base_val) = base_table.get_mut(&key) {
+                    merge_toml_values(base_val, overlay_val);
+                } else {
+                    base_table.insert(key, overlay_val);
+                }
+            }
+        }
+        (toml::Value::Array(base_arr), toml::Value::Array(overlay_arr)) => {
+            for overlay_elem in overlay_arr {
+                if let toml::Value::Table(ref overlay_tab) = overlay_elem {
+                    if let Some(name_val) = overlay_tab.get("name") {
+                        if let Some(pos) = base_arr.iter().position(|item| {
+                            if let toml::Value::Table(ref base_tab) = item {
+                                base_tab.get("name") == Some(name_val)
+                            } else {
+                                false
+                            }
+                        }) {
+                            merge_toml_values(&mut base_arr[pos], overlay_elem);
+                            continue;
+                        }
+                    }
+                }
+
+                if !base_arr.contains(&overlay_elem) {
+                    base_arr.push(overlay_elem);
+                }
+            }
+        }
+        (base_val, overlay_val) => {
+            *base_val = overlay_val;
+        }
+    }
 }
 
 /// Global Firewall Configuration (`fwbull.toml`)
@@ -72,13 +121,163 @@ pub struct FwConfig {
     pub process_monitor: ProcessMonitorConfig,
     #[serde(default, alias = "cluster_preset")]
     pub cluster_profile: ClusterProfileConfig,
+
+    /// List of file paths loaded and merged into this configuration (base file and conf.d files)
+    #[serde(skip)]
+    pub loaded_files: Vec<PathBuf>,
+
+    /// Path to the conf.d directory if discovered and used
+    #[serde(skip)]
+    pub conf_d_dir: Option<PathBuf>,
 }
 
 impl FwConfig {
+    /// Load configuration by discovering, ordering, and deep-merging base file and conf.d directory.
+    pub fn load(config_path: Option<&Path>, conf_dir: Option<&Path>) -> Result<Self, ConfigError> {
+        let (resolved_file, mut resolved_conf_d) = Self::discover_paths(config_path, conf_dir);
+
+        let mut root_val = toml::Value::Table(toml::map::Map::new());
+        let mut loaded_files = Vec::new();
+
+        if let Some(ref file_path) = resolved_file {
+            let content = fs::read_to_string(file_path)
+                .map_err(|e| ConfigError::Io(file_path.clone(), e))?;
+            let file_val: toml::Value = toml::from_str(&content)
+                .map_err(|e| ConfigError::FileParse(file_path.clone(), e.to_string()))?;
+
+            // If conf_dir was not explicitly provided via CLI, check if declared in [general] of base file
+            if conf_dir.is_none() {
+                if let Some(cfg_conf_dir) = file_val
+                    .get("general")
+                    .and_then(|g| g.get("conf_dir"))
+                    .and_then(|cd| cd.as_str())
+                {
+                    let cd_path = PathBuf::from(cfg_conf_dir);
+                    let final_cd = if cd_path.is_relative() {
+                        file_path.parent().map(|p| p.join(&cd_path)).unwrap_or(cd_path)
+                    } else {
+                        cd_path
+                    };
+                    if final_cd.exists() && final_cd.is_dir() {
+                        resolved_conf_d = Some(final_cd);
+                    }
+                }
+            }
+
+            merge_toml_values(&mut root_val, file_val);
+            loaded_files.push(file_path.clone());
+        }
+
+        if let Some(ref dir_path) = resolved_conf_d {
+            if dir_path.is_dir() {
+                let mut conf_files = Vec::new();
+                if let Ok(entries) = fs::read_dir(dir_path) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_file() {
+                            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                                if !name.starts_with('.') && name.ends_with(".toml") {
+                                    conf_files.push(path);
+                                }
+                            }
+                        }
+                    }
+                }
+                conf_files.sort();
+
+                for conf_file in conf_files {
+                    let content = fs::read_to_string(&conf_file)
+                        .map_err(|e| ConfigError::Io(conf_file.clone(), e))?;
+                    let conf_val: toml::Value = toml::from_str(&content)
+                        .map_err(|e| ConfigError::FileParse(conf_file.clone(), e.to_string()))?;
+                    merge_toml_values(&mut root_val, conf_val);
+                    loaded_files.push(conf_file);
+                }
+            }
+        }
+
+        let mut config: FwConfig = if loaded_files.is_empty() {
+            if let Some(p) = config_path {
+                if !p.exists() {
+                    return Err(ConfigError::Io(
+                        p.to_path_buf(),
+                        std::io::Error::new(std::io::ErrorKind::NotFound, "Configuration file not found"),
+                    ));
+                }
+            }
+            FwConfig::default()
+        } else {
+            root_val.try_into().map_err(ConfigError::Parse)?
+        };
+
+        config.loaded_files = loaded_files;
+        config.conf_d_dir = resolved_conf_d;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Discovers base config file and conf.d directory based on overrides and standard paths.
+    pub fn discover_paths(
+        config_path: Option<&Path>,
+        conf_dir: Option<&Path>,
+    ) -> (Option<PathBuf>, Option<PathBuf>) {
+        let file_path = if let Some(p) = config_path {
+            if p.exists() {
+                Some(p.to_path_buf())
+            } else {
+                None
+            }
+        } else {
+            let local = PathBuf::from("fwbull.toml");
+            if local.exists() {
+                Some(local)
+            } else {
+                let system = PathBuf::from("/etc/fwbull/fwbull.toml");
+                if system.exists() {
+                    Some(system)
+                } else {
+                    None
+                }
+            }
+        };
+
+        let dir_path = if let Some(d) = conf_dir {
+            if d.exists() && d.is_dir() {
+                Some(d.to_path_buf())
+            } else {
+                None
+            }
+        } else if let Some(ref fp) = file_path {
+            let adjacent = fp.parent().map(|p| p.join("conf.d"));
+            if let Some(adj) = adjacent {
+                if adj.exists() && adj.is_dir() {
+                    Some(adj)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            let local_d = PathBuf::from("conf.d");
+            if local_d.exists() && local_d.is_dir() {
+                Some(local_d)
+            } else {
+                let sys_d = PathBuf::from("/etc/fwbull/conf.d");
+                if sys_d.exists() && sys_d.is_dir() {
+                    Some(sys_d)
+                } else {
+                    None
+                }
+            }
+        };
+
+        (file_path, dir_path)
+    }
+
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self, ConfigError> {
         let path_ref = path.as_ref();
-        let content = fs::read_to_string(path_ref).map_err(|e| ConfigError::Io(path_ref.to_path_buf(), e))?;
-        Self::from_str(&content)
+        Self::load(Some(path_ref), None)
     }
 
     #[allow(clippy::should_implement_trait)]
@@ -147,6 +346,10 @@ pub struct GeneralConfig {
     /// Initial packet burst limit for dropped packet logging (default: 5)
     #[serde(default = "default_log_burst_limit")]
     pub log_burst_limit: u32,
+
+    /// Optional path to modular drop-in configuration directory (default: conf.d adjacent to config or /etc/fwbull/conf.d)
+    #[serde(default)]
+    pub conf_dir: Option<PathBuf>,
 }
 
 impl Default for GeneralConfig {
@@ -158,6 +361,7 @@ impl Default for GeneralConfig {
             log_prefix: default_log_prefix(),
             log_rate_limit: default_log_rate_limit(),
             log_burst_limit: default_log_burst_limit(),
+            conf_dir: None,
         }
     }
 }
@@ -304,7 +508,7 @@ fn default_journal_units() -> Vec<String> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LfdConfig {
     /// Enable Login Failure Daemon (LFD)
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub enabled: bool,
 
     /// Log capture backend: "auto" (default), "journald", or "file"
@@ -388,7 +592,7 @@ impl CustomWatcherConfig {
 impl Default for LfdConfig {
     fn default() -> Self {
         Self {
-            enabled: default_true(),
+            enabled: default_false(),
             backend: LfdBackend::default(),
             log_path: None,
             journal_units: default_journal_units(),
@@ -452,7 +656,7 @@ impl LfdConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PortscanConfig {
     /// Enable Port Scan detection (Port Tracking)
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub enabled: bool,
 
     /// Maximum blocked ports touched before temporary ban
@@ -483,7 +687,7 @@ pub struct PortscanConfig {
 impl Default for PortscanConfig {
     fn default() -> Self {
         Self {
-            enabled: default_true(),
+            enabled: default_false(),
             max_scans: default_max_scans(),
             scan_window_secs: default_scan_window_secs(),
             temp_ban_secs: default_scan_ban_secs(),
@@ -1669,7 +1873,7 @@ impl Default for AdminApiConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ContainerConfig {
     /// Enable container networking awareness in forward chain
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub enabled: bool,
 
     /// Support Docker interfaces (docker0, br-*)
@@ -1692,7 +1896,7 @@ pub struct ContainerConfig {
 impl Default for ContainerConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             docker_support: true,
             k8s_support: true,
             custom_interfaces: Vec::new(),
@@ -1834,6 +2038,9 @@ mod tests {
         assert!(cfg.ports.tcp_in.contains(&PortRange::single(22)));
         assert!(!cfg.lfd.selective_ban);
         assert!(!cfg.dyndns.enabled);
+        assert!(!cfg.lfd.enabled);
+        assert!(!cfg.portscan.enabled);
+        assert!(!cfg.containers.enabled);
     }
 
     #[test]
@@ -2259,6 +2466,261 @@ mod tests {
         assert!(cfg.cloudflare.origin_protection.auto_update_ips);
         assert_eq!(cfg.cloudflare.origin_protection.update_interval_hours, 72);
         assert_eq!(cfg.cloudflare.origin_protection.cache_path, PathBuf::from("/tmp/cf_ips.cache"));
+    }
+
+    #[test]
+    fn test_merge_toml_values_tables_and_scalars() {
+        let base_str = r#"
+        [general]
+        testing_mode = true
+        testing_timeout_secs = 300
+        log_prefix = "base-drop: "
+        "#;
+        let overlay_str = r#"
+        [general]
+        testing_mode = false
+        log_prefix = "custom-drop: "
+        "#;
+
+        let mut base_val: toml::Value = toml::from_str(base_str).unwrap();
+        let overlay_val: toml::Value = toml::from_str(overlay_str).unwrap();
+
+        merge_toml_values(&mut base_val, overlay_val);
+
+        let cfg: FwConfig = base_val.try_into().unwrap();
+        assert!(!cfg.general.testing_mode);
+        assert_eq!(cfg.general.testing_timeout_secs, 300);
+        assert_eq!(cfg.general.log_prefix, "custom-drop: ");
+    }
+
+    #[test]
+    fn test_merge_toml_arrays_and_deduplication() {
+        let base_str = r#"
+        [ports]
+        tcp_in = [22, 80]
+        tcp_out = [53]
+        [lists]
+        allow_ips = ["192.168.1.1/32"]
+        "#;
+        let overlay_str = r#"
+        [ports]
+        tcp_in = [80, 443, "8000:8080"]
+        tcp_out = [53, 123]
+        [lists]
+        allow_ips = ["192.168.1.1/32", "10.0.0.0/8"]
+        "#;
+
+        let mut base_val: toml::Value = toml::from_str(base_str).unwrap();
+        let overlay_val: toml::Value = toml::from_str(overlay_str).unwrap();
+
+        merge_toml_values(&mut base_val, overlay_val);
+
+        let cfg: FwConfig = base_val.try_into().unwrap();
+        assert_eq!(cfg.ports.tcp_in.len(), 4);
+        assert!(cfg.ports.tcp_in.contains(&PortRange::single(22)));
+        assert!(cfg.ports.tcp_in.contains(&PortRange::single(80)));
+        assert!(cfg.ports.tcp_in.contains(&PortRange::single(443)));
+        assert!(cfg.ports.tcp_in.contains(&PortRange::range(8000, 8080).unwrap()));
+
+        assert_eq!(cfg.ports.tcp_out.len(), 2);
+        assert_eq!(cfg.lists.allow_ips.len(), 2);
+    }
+
+    #[test]
+    fn test_merge_toml_watchers() {
+        let base_str = r#"
+        [[lfd.watchers]]
+        name = "nginx"
+        log_path = "/var/log/nginx/access.log"
+        max_failures = 5
+        rules = [{ name = "rule1", regex = '(?P<ip>\S+) - test' }]
+
+        [[lfd.watchers]]
+        name = "sshd"
+        log_path = "/var/log/auth.log"
+        max_failures = 3
+        rules = [{ name = "ssh1", regex = '(?P<ip>\S+) - ssh' }]
+        "#;
+        let overlay_str = r#"
+        [[lfd.watchers]]
+        name = "proftpd"
+        log_path = "/var/log/proftpd.log"
+        max_failures = 4
+        rules = [{ name = "ftp1", regex = '(?P<ip>\S+) - ftp' }]
+
+        [[lfd.watchers]]
+        name = "nginx"
+        max_failures = 10
+        "#;
+
+        let mut base_val: toml::Value = toml::from_str(base_str).unwrap();
+        let overlay_val: toml::Value = toml::from_str(overlay_str).unwrap();
+
+        merge_toml_values(&mut base_val, overlay_val);
+
+        let cfg: FwConfig = base_val.try_into().unwrap();
+        assert_eq!(cfg.lfd.watchers.len(), 3);
+        let nginx_watcher = cfg.lfd.watchers.iter().find(|w| w.name == "nginx").unwrap();
+        assert_eq!(nginx_watcher.max_failures, 10);
+        assert_eq!(nginx_watcher.log_path, PathBuf::from("/var/log/nginx/access.log"));
+        assert!(cfg.lfd.watchers.iter().any(|w| w.name == "sshd"));
+        assert!(cfg.lfd.watchers.iter().any(|w| w.name == "proftpd"));
+    }
+
+    #[test]
+    fn test_conf_d_loader_multiple_files_and_ignores() {
+        let test_dir = std::env::temp_dir().join(format!(
+            "fwbull_conf_d_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let conf_d = test_dir.join("conf.d");
+        fs::create_dir_all(&conf_d).unwrap();
+
+        let base_file = test_dir.join("fwbull.toml");
+        fs::write(
+            &base_file,
+            r#"
+            [general]
+            testing_mode = true
+            [ports]
+            tcp_in = [22]
+            "#,
+        )
+        .unwrap();
+
+        fs::write(
+            conf_d.join("10-web.toml"),
+            r#"
+            [ports]
+            tcp_in = [80, 443]
+            "#,
+        )
+        .unwrap();
+
+        fs::write(
+            conf_d.join("20-lfd.toml"),
+            r#"
+            [lfd]
+            enabled = true
+            max_failures = 7
+            "#,
+        )
+        .unwrap();
+
+        // Files that MUST be ignored
+        fs::write(conf_d.join(".gitkeep"), "").unwrap();
+        fs::write(conf_d.join("backup.toml.bak"), "[ports]\ntcp_in = [9999]").unwrap();
+        fs::write(conf_d.join("README.md"), "# Instructions").unwrap();
+
+        let loaded = FwConfig::load(Some(&base_file), Some(&conf_d)).unwrap();
+
+        assert!(loaded.general.testing_mode);
+        assert!(loaded.ports.tcp_in.contains(&PortRange::single(22)));
+        assert!(loaded.ports.tcp_in.contains(&PortRange::single(80)));
+        assert!(loaded.ports.tcp_in.contains(&PortRange::single(443)));
+        assert!(!loaded.ports.tcp_in.contains(&PortRange::single(9999))); // Ignored .bak!
+
+        assert!(loaded.lfd.enabled);
+        assert_eq!(loaded.lfd.max_failures, 7);
+        assert_eq!(loaded.loaded_files.len(), 3); // base + 10-web + 20-lfd
+        assert_eq!(loaded.conf_d_dir, Some(conf_d.clone()));
+
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn test_conf_d_purely_modular_without_base() {
+        let test_dir = std::env::temp_dir().join(format!(
+            "fwbull_conf_d_modular_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let conf_d = test_dir.join("conf.d");
+        fs::create_dir_all(&conf_d).unwrap();
+
+        fs::write(
+            conf_d.join("01-general.toml"),
+            r#"
+            [general]
+            testing_mode = false
+            "#,
+        )
+        .unwrap();
+
+        fs::write(
+            conf_d.join("10-ports.toml"),
+            r#"
+            [ports]
+            tcp_in = [22, 8080]
+            "#,
+        )
+        .unwrap();
+
+        let non_existent_base = test_dir.join("fwbull.toml");
+        let loaded = FwConfig::load(Some(&non_existent_base), Some(&conf_d)).unwrap();
+
+        assert!(!loaded.general.testing_mode);
+        assert!(loaded.ports.tcp_in.contains(&PortRange::single(22)));
+        assert!(loaded.ports.tcp_in.contains(&PortRange::single(8080)));
+        assert_eq!(loaded.loaded_files.len(), 2);
+        assert!(!loaded.lfd.enabled); // Opt-in: not declared, so disabled!
+        assert!(!loaded.portscan.enabled);
+
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn test_conf_d_configured_in_general_section() {
+        let test_dir = std::env::temp_dir().join(format!(
+            "fwbull_conf_d_in_general_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let custom_conf_d = test_dir.join("custom_rules.d");
+        fs::create_dir_all(&custom_conf_d).unwrap();
+
+        let base_file = test_dir.join("fwbull.toml");
+        fs::write(
+            &base_file,
+            format!(
+                r#"
+                [general]
+                testing_mode = false
+                conf_dir = "{}"
+                [ports]
+                tcp_in = [22]
+                "#,
+                custom_conf_d.display()
+            ),
+        )
+        .unwrap();
+
+        fs::write(
+            custom_conf_d.join("50-extra.toml"),
+            r#"
+            [ports]
+            tcp_in = [8443]
+            "#,
+        )
+        .unwrap();
+
+        // No cli conf_dir passed, should pick up from [general].conf_dir
+        let loaded = FwConfig::load(Some(&base_file), None).unwrap();
+
+        assert!(!loaded.general.testing_mode);
+        assert!(loaded.ports.tcp_in.contains(&PortRange::single(22)));
+        assert!(loaded.ports.tcp_in.contains(&PortRange::single(8443)));
+        assert_eq!(loaded.loaded_files.len(), 2);
+        assert_eq!(loaded.conf_d_dir, Some(custom_conf_d.clone()));
+
+        let _ = fs::remove_dir_all(&test_dir);
     }
 }
 

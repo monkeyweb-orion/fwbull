@@ -12,21 +12,6 @@ use fwbull::firewall::ruleset::RulesetBuilder;
 use std::path::PathBuf;
 use tracing::{error, info};
 
-fn find_config_path(cli_override: Option<PathBuf>) -> PathBuf {
-    if let Some(p) = cli_override {
-        return p;
-    }
-    let local = PathBuf::from("fwbull.toml");
-    if local.exists() {
-        return local;
-    }
-    let system = PathBuf::from("/etc/fwbull/fwbull.toml");
-    if system.exists() {
-        return system;
-    }
-    local
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -37,25 +22,35 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let config_path = find_config_path(cli.config);
     let backend = NftablesBackend::new();
 
-    // Load configuration (or fallback to defaults if file doesn't exist yet)
-    let config = if config_path.exists() {
-        match FwConfig::from_file(&config_path) {
-            Ok(cfg) => cfg,
-            Err(e) => {
-                error!("Failed to parse config at {:?}: {}", config_path, e);
-                std::process::exit(1);
+    // Load configuration (with conf.d support)
+    let config = match FwConfig::load(cli.config.as_deref(), cli.conf_dir.as_deref()) {
+        Ok(cfg) => {
+            if !cfg.loaded_files.is_empty() {
+                info!(
+                    "Loaded configuration from {} file(s): {:?}",
+                    cfg.loaded_files.len(),
+                    cfg.loaded_files
+                );
+                if let Some(ref conf_d) = cfg.conf_d_dir {
+                    info!("Active modular directory: {:?}", conf_d);
+                }
+            } else {
+                info!("No configuration files found, using default settings");
             }
+            cfg
         }
-    } else {
-        info!(
-            "No configuration file found at {:?}, using default settings",
-            config_path
-        );
-        FwConfig::default()
+        Err(e) => {
+            error!("Failed to parse configuration: {}", e);
+            std::process::exit(1);
+        }
     };
+    let config_path = config
+        .loaded_files
+        .first()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("fwbull.toml"));
 
     let table_name = &config.network.table_name;
 

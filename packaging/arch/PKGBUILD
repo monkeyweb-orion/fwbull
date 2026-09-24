@@ -32,7 +32,8 @@ package() {
     install -Dm644 "systemd/fwbull.service" "$pkgdir/usr/lib/systemd/system/fwbull.service"
     install -Dm644 "systemd/fwbull-api.service" "$pkgdir/usr/lib/systemd/system/fwbull-api.service"
     
-    # State and log directories
+    # Configuration, state, and log directories
+    install -d -m 0700 "$pkgdir/etc/fwbull/conf.d"
     install -d -m 0700 "$pkgdir/var/lib/fwbull"
     install -d -m 0700 "$pkgdir/var/log/fwbull"
     

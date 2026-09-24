@@ -9,6 +9,26 @@ pub async fn display_status<B: FirewallBackend>(backend: &B, config: &FwConfig) 
     println!("                         fwbull Firewall Status                         ");
     println!("========================================================================");
 
+    println!("[ Configuration & Layout ]");
+    if config.loaded_files.is_empty() {
+        println!("  Config Files:         DEFAULT (No configuration files loaded)");
+    } else {
+        println!(
+            "  Loaded Files:         {} file(s) ({})",
+            config.loaded_files.len(),
+            config
+                .loaded_files
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if let Some(ref d) = config.conf_d_dir {
+        println!("  Modular Directory:    {}", d.display());
+    }
+    println!();
+
     println!("[ Core Engine & Kernel ]");
     if exists {
         println!("  Firewall Engine:      ACTIVE [table inet {} is loaded]", table_name);

@@ -1,0 +1,13 @@
+# ==============================================================================
+# 🗄️ Modular Drop-in: Internal Database Services (PostgreSQL & Redis)
+# ==============================================================================
+# Libera portas de banco de dados e adiciona sub-redes permitidas na allowlist
+
+[ports]
+tcp_in = [5432, 6379]
+
+[lists]
+allow_ips = [
+    "10.0.0.0/24",
+    "192.168.1.50/32",
+]

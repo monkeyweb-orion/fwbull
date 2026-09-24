@@ -116,7 +116,7 @@ sudo bash scripts/install.sh
 2. **Checks `nftables`**: Verifies that the `nft` CLI tool is present.
 3. **Builds Release Binary**: If run within the source repository, runs `cargo build --release`.
 4. **Installs Binary**: Copies binary to `/usr/local/sbin/fwbull` with permissions `0755`.
-5. **Initializes Configuration**: Creates `/etc/fwbull/` and copies default `fwbull.toml` (does not overwrite existing config).
+5. **Initializes Configuration**: Creates `/etc/fwbull/` and `/etc/fwbull/conf.d/` and copies default `fwbull.toml` (does not overwrite existing config).
 6. **Installs Systemd Service**: Copies `systemd/fwbull.service` to `/etc/systemd/system/fwbull.service` and executes `systemctl daemon-reload`.
 
 ---

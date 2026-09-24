@@ -16,6 +16,7 @@
 testing_mode = false
 log_dropped_packets = true
 log_prefix = "fwbull-k8s-drop: "
+# conf_dir = "/etc/fwbull/conf.d"
 
 [ports]
 # Kube-API (6443), Kubelet (10250), etcd (2379, 2380), NodePorts (30000:32767), SSH (22), Metrics (9100)
@@ -86,3 +87,11 @@ clock_skew_secs = 60
 enabled = true
 bind_addr = "0.0.0.0:9100"
 path = "/metrics"
+
+[containers]
+enabled = true
+docker_support = true
+k8s_support = true
+custom_interfaces = []
+filter_forward = true
+
