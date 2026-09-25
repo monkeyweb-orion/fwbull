@@ -2,7 +2,7 @@
 name = "fwbull"
 version = "0.1.0"
 edition = "2021"
-authors = ["fwbull team"]
+authors = ["Fernando Rodrigues <fernando@monkey.eng.br>"]
 description = "High-performance, resource-efficient host firewall for Linux using nftables"
 license = "GPL-3.0-or-later OR MIT"
 
@@ -28,9 +28,10 @@ sha2 = "0.10"
 hex = "0.4"
 ratatui = { version = "0.29", default-features = false, features = ["crossterm"], optional = true }
 crossterm = { version = "0.28", features = ["event-stream"], optional = true }
+mimalloc = { version = "0.1", default-features = false }
 
 [features]
-default = ["tui"]
+default = []
 tui = ["dep:ratatui", "dep:crossterm"]
 
 [[bin]]
@@ -47,7 +48,7 @@ name = "fwbull-api"
 path = "src/bin/fwbull-api.rs"
 
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
@@ -60,6 +61,7 @@ license-file = ["README.md", "0"]
 depends = "$auto, nftables, systemd"
 section = "admin"
 priority = "optional"
+features = ["tui"]
 assets = [
     ["target/release/fwbull", "usr/sbin/fwbull", "755"],
     ["target/release/fwbulltop", "usr/sbin/fwbulltop", "755"],

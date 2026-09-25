@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use crate::events::SecurityEvent;
 use tokio::sync::broadcast::{self, Receiver, Sender};
 use tracing::{debug, warn};

@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use clap::Parser;
 use fwbull::config::FwConfig;
 use fwbull::events::ipc::{ControlCommand, IpcClient};
@@ -9,6 +15,10 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tracing::{error, info, warn};
+
+#[cfg(not(debug_assertions))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[derive(Parser, Debug)]
 #[command(

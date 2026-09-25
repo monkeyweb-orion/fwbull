@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use super::cloudflare::CloudflareClient;
 use super::state::{CloudflareEdgeState, EdgeRuleEntry};
 use crate::config::CloudflareConfig;

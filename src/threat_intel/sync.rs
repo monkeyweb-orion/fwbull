@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use super::parser::FeedParser;
 use crate::config::ThreatIntelConfig;
 use crate::firewall::backend::FirewallBackend;
@@ -268,24 +274,38 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
         if !v4_list.is_empty() {
             // Batch into chunks to avoid excessively long lines
             for chunk in v4_list.chunks(500) {
-                let elements: Vec<String> = chunk.iter().map(|n| n.to_string()).collect();
-                script.push_str(&format!(
-                    "add element inet {} threat_feed_ipv4 {{ {} }}\n",
-                    self.table_name,
-                    elements.join(", ")
-                ));
+                if let Some((first, rest)) = chunk.split_first() {
+                    use std::fmt::Write;
+                    let _ = write!(
+                        script,
+                        "add element inet {} threat_feed_ipv4 {{ {}",
+                        self.table_name, first
+                    );
+                    for net in rest {
+                        script.push_str(", ");
+                        let _ = write!(script, "{}", net);
+                    }
+                    script.push_str(" }\n");
+                }
             }
         }
 
         script.push_str(&format!("flush set inet {} threat_feed_ipv6\n", self.table_name));
         if !v6_list.is_empty() {
             for chunk in v6_list.chunks(500) {
-                let elements: Vec<String> = chunk.iter().map(|n| n.to_string()).collect();
-                script.push_str(&format!(
-                    "add element inet {} threat_feed_ipv6 {{ {} }}\n",
-                    self.table_name,
-                    elements.join(", ")
-                ));
+                if let Some((first, rest)) = chunk.split_first() {
+                    use std::fmt::Write;
+                    let _ = write!(
+                        script,
+                        "add element inet {} threat_feed_ipv6 {{ {}",
+                        self.table_name, first
+                    );
+                    for net in rest {
+                        script.push_str(", ");
+                        let _ = write!(script, "{}", net);
+                    }
+                    script.push_str(" }\n");
+                }
             }
         }
 

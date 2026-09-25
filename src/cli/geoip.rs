@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use crate::config::FwConfig;
 use crate::firewall::backend::FirewallBackend;
 use crate::firewall::geoip::{GeoIpDatabase, GeoIpSyncer};

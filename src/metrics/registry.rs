@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use crate::events::SecurityEvent;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

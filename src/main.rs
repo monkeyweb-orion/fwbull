@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use clap::Parser;
 use fwbull::cli::handlers::{
     display_status, handle_cloudflare_command, handle_cluster_command, restart_firewall,
@@ -12,8 +18,11 @@ use fwbull::firewall::ruleset::RulesetBuilder;
 use std::path::PathBuf;
 use tracing::{error, info};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+#[cfg(not(debug_assertions))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -22,6 +31,24 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
+    let is_daemon = matches!(cli.command, Some(Commands::Daemon));
+
+    if is_daemon {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_stack_size(1024 * 1024)
+            .enable_all()
+            .build()?;
+        rt.block_on(run(cli))
+    } else {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        rt.block_on(run(cli))
+    }
+}
+
+async fn run(cli: Cli) -> anyhow::Result<()> {
     let backend = NftablesBackend::new();
 
     // Load configuration (with conf.d support)

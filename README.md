@@ -214,11 +214,17 @@ bash tests/docker-lab/ha/chaos_cluster.sh
 
 ---
 
-## 📜 License
+## 📜 License & Attribution
+
+Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
 
 This project is dual-licensed under:
 - **MIT License** ([LICENSE.txt](LICENSE.txt))
 - **GNU General Public License v3.0 or later (GPL-3.0-or-later)** ([LICENSE.txt](LICENSE.txt))
 - **Apache License 2.0**
 
-See [LICENSE.txt](LICENSE.txt) for the full license terms.
+All Rust source files carry the standardized SPDX identifier `GPL-3.0-or-later OR MIT`. See [LICENSE.txt](LICENSE.txt) for the full license terms.
+
+### 🤖 AI Assistance & Attribution
+
+fwbull was co-developed and engineered by Fernando Rodrigues with generative AI pair programming and architectural assistance provided by Google Gemini (`Gemini AI`).

@@ -1,7 +1,16 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use super::proc::{ListeningSocket, SocketProto};
 use crate::config::{FwConfig, PortRange};
 use std::collections::HashSet;
 
+/**
+ * Enum to represent the audit status.
+ */
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditStatus {
     /// Port is explicitly allowed in firewall configuration
@@ -14,6 +23,9 @@ pub enum AuditStatus {
     UnusedAllow,
 }
 
+/**
+ * Struct to represent an audit item.
+ */
 #[derive(Debug, Clone)]
 pub struct AuditItem {
     pub proto: SocketProto,
@@ -26,8 +38,14 @@ pub struct AuditItem {
     pub note: String,
 }
 
+/**
+ * Struct to analyze the audit items.
+ */
 pub struct AuditAnalyzer;
 
+/**
+ * Analyze the audit items and return a vector of AuditItem.
+ */
 impl AuditAnalyzer {
     pub fn analyze(sockets: &[ListeningSocket], config: &FwConfig) -> Vec<AuditItem> {
         let mut items = Vec::new();
@@ -41,13 +59,29 @@ impl AuditAnalyzer {
                     active_tcp_ports.insert(sock.port);
                     Self::is_port_in_list(sock.port, &config.ports.tcp_in)
                         || (config.messenger.enabled && sock.port == config.messenger.port)
-                        || (config.portknocking.enabled && config.portknocking.services.iter().any(|s| (s.protocol.to_lowercase() == "tcp" || s.protocol.to_lowercase() == "any") && s.sequence.contains(&sock.port)))
+                        || (config.portknocking.enabled
+                            && config.portknocking.services.iter().any(|s| {
+                                (s.protocol.to_lowercase() == "tcp"
+                                    || s.protocol.to_lowercase() == "any")
+                                    && s.sequence.contains(&sock.port)
+                            }))
                 }
                 SocketProto::Udp => {
                     active_udp_ports.insert(sock.port);
                     Self::is_port_in_list(sock.port, &config.ports.udp_in)
-                        || (config.cluster.enabled && config.cluster.bind_addr.parse::<std::net::SocketAddr>().map(|a| a.port() == sock.port).unwrap_or(false))
-                        || (config.portknocking.enabled && config.portknocking.services.iter().any(|s| (s.protocol.to_lowercase() == "udp" || s.protocol.to_lowercase() == "any") && s.sequence.contains(&sock.port)))
+                        || (config.cluster.enabled
+                            && config
+                                .cluster
+                                .bind_addr
+                                .parse::<std::net::SocketAddr>()
+                                .map(|a| a.port() == sock.port)
+                                .unwrap_or(false))
+                        || (config.portknocking.enabled
+                            && config.portknocking.services.iter().any(|s| {
+                                (s.protocol.to_lowercase() == "udp"
+                                    || s.protocol.to_lowercase() == "any")
+                                    && s.sequence.contains(&sock.port)
+                            }))
                 }
             };
 
@@ -64,7 +98,8 @@ impl AuditAnalyzer {
             } else {
                 (
                     AuditStatus::Blocked,
-                    "⚠️  Service listening on public interface but port is CLOSED in firewall!".to_string(),
+                    "⚠️  Service listening on public interface but port is CLOSED in firewall!"
+                        .to_string(),
                 )
             };
 
@@ -152,7 +187,13 @@ impl AuditAnalyzer {
         out.push_str("========================================================================================================================\n");
         out.push_str(&format!(
             "{:<6} {:<7} {:<18} {:<8} {:<32} {:<16} {}\n",
-            "PROTO", "PORT", "BIND IP", "PID", "PROCESS / CONTAINER", "FIREWALL STATUS", "DIAGNOSIS"
+            "PROTO",
+            "PORT",
+            "BIND IP",
+            "PID",
+            "PROCESS / CONTAINER",
+            "FIREWALL STATUS",
+            "DIAGNOSIS"
         ));
         out.push_str("------------------------------------------------------------------------------------------------------------------------\n");
 
@@ -265,7 +306,10 @@ mod tests {
 
         let node_item = results.iter().find(|i| i.port == 8080).unwrap();
         assert_eq!(node_item.status, AuditStatus::Blocked);
-        assert_eq!(node_item.container_info.as_deref(), Some("web-app (nginx:alpine)"));
+        assert_eq!(
+            node_item.container_info.as_deref(),
+            Some("web-app (nginx:alpine)")
+        );
 
         let mysql_item = results.iter().find(|i| i.port == 3306).unwrap();
         assert_eq!(mysql_item.status, AuditStatus::LocalOnly);

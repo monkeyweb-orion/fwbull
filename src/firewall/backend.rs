@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use std::process::Stdio;
@@ -247,8 +253,31 @@ impl FirewallBackend for NftablesBackend {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        // Quick extraction or return raw elements
-        Ok(vec![stdout.to_string()])
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&stdout) {
+            if let Some(nft) = val.get("nftables").and_then(|v| v.as_array()) {
+                for item in nft {
+                    if let Some(set_obj) = item.get("set") {
+                        if let Some(elems) = set_obj.get("elem").and_then(|e| e.as_array()) {
+                            let list = elems
+                                .iter()
+                                .filter_map(|e| {
+                                    if let Some(s) = e.as_str() {
+                                        Some(s.to_string())
+                                    } else if let Some(elem_obj) = e.get("elem") {
+                                        elem_obj.get("val").and_then(|v| v.as_str()).map(|s| s.to_string())
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect();
+                            return Ok(list);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(Vec::new())
     }
 
     async fn list_table(

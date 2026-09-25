@@ -10,7 +10,7 @@ echo "========================================="
 
 # 1. Build release binaries
 echo "[*] Building release binaries (fwbull, fwbulltop, fwbull-api)..."
-cargo build --release
+cargo build --release --features tui
 echo "[+] Release binaries built successfully in target/release/"
 
 # 2. Generate completions
@@ -27,7 +27,7 @@ RPM_BUILT=0
 # 3. Check cargo-deb if available
 if command -v cargo-deb &>/dev/null; then
     echo "[*] Building Debian package with cargo-deb..."
-    cargo deb
+    cargo deb --no-build
     DEB_BUILT=1
     echo "[+] Debian package generated in target/debian/"
 else

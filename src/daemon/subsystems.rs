@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use crate::config::FwConfig;
 use crate::events::bus::EventBus;
 use crate::firewall::backend::{FirewallBackend, NftablesBackend};
@@ -14,20 +20,31 @@ pub fn spawn_metrics_poller<B: FirewallBackend + Clone + 'static>(
     backend: B,
     table_name: String,
     metrics_registry: Arc<MetricsRegistry>,
+    shutdown_tx: &watch::Sender<bool>,
 ) {
+    let mut shutdown_rx = shutdown_tx.subscribe();
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(10));
+        // Sync set counts every 120 seconds instead of continuous tight polling
+        let mut interval = tokio::time::interval(Duration::from_secs(120));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            interval.tick().await;
-            if let Ok(temp) = backend.list_set("inet", &table_name, "temp_deny_ipv4").await {
-                metrics_registry.temp_deny_ips_count.store(temp.len() as u64, Ordering::Relaxed);
-            }
-            if let Ok(allow) = backend.list_set("inet", &table_name, "allow_ipv4").await {
-                metrics_registry.allow_ips_count.store(allow.len() as u64, Ordering::Relaxed);
-            }
-            if let Ok(deny) = backend.list_set("inet", &table_name, "deny_ipv4").await {
-                metrics_registry.deny_ips_count.store(deny.len() as u64, Ordering::Relaxed);
+            tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+                _ = interval.tick() => {
+                    if let Ok(temp) = backend.list_set("inet", &table_name, "temp_deny_ipv4").await {
+                        metrics_registry.temp_deny_ips_count.store(temp.len() as u64, Ordering::Relaxed);
+                    }
+                    if let Ok(allow) = backend.list_set("inet", &table_name, "allow_ipv4").await {
+                        metrics_registry.allow_ips_count.store(allow.len() as u64, Ordering::Relaxed);
+                    }
+                    if let Ok(deny) = backend.list_set("inet", &table_name, "deny_ipv4").await {
+                        metrics_registry.deny_ips_count.store(deny.len() as u64, Ordering::Relaxed);
+                    }
+                }
             }
         }
     });

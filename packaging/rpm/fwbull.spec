@@ -18,7 +18,7 @@ fwbull is an ultra-fast host-based Linux firewall written in Rust, inspired by C
 %autosetup
 
 %build
-cargo build --release
+cargo build --release --features tui
 
 %install
 rm -rf $RPM_BUILD_ROOT

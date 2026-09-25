@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use super::registry::MetricsRegistry;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

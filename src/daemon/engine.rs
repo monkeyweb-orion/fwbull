@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use crate::config::FwConfig;
 use crate::events::bus::EventBus;
 use crate::firewall::backend::NftablesBackend;
@@ -51,7 +57,7 @@ impl DaemonEngine {
         }
 
         // Periodically sync live nftables set sizes into metrics
-        super::subsystems::spawn_metrics_poller(backend.clone(), table_name.clone(), metrics_registry.clone());
+        super::subsystems::spawn_metrics_poller(backend.clone(), table_name.clone(), metrics_registry.clone(), &shutdown_tx);
 
         // Initialize Prometheus Metrics HTTP Server if enabled
         super::subsystems::spawn_metrics_server(&config, metrics_registry.clone(), &shutdown_tx);

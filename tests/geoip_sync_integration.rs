@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use fwbull::config::FwConfig;
 use fwbull::firewall::backend::{CommandOutput, FirewallBackend};
 use fwbull::firewall::geoip::{GeoIpDatabase, GeoIpSyncer};

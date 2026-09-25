@@ -27,9 +27,9 @@ if [[ -f "$BIN_SRC" ]]; then
 elif [[ -f "$SCRIPT_DIR/Cargo.toml" ]]; then
     echo "[*] Compiling optimized release binary..."
     if [[ -n "${SUDO_USER:-}" ]] && command -v sudo &>/dev/null; then
-        sudo -u "$SUDO_USER" cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
+        sudo -u "$SUDO_USER" cargo build --release --features tui --manifest-path "$SCRIPT_DIR/Cargo.toml"
     elif command -v cargo &>/dev/null; then
-        cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
+        cargo build --release --features tui --manifest-path "$SCRIPT_DIR/Cargo.toml"
     else
         echo "[-] Error: cargo not found in PATH." >&2
         exit 1

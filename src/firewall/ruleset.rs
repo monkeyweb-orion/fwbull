@@ -1,3 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+ * Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
+ * Assisted by: Gemini AI
+ */
+
 use crate::config::{FwConfig, PortRange};
 use crate::firewall::geoip::GeoIpDatabase;
 use std::fmt::Write;
@@ -24,80 +30,38 @@ impl RulesetBuilder {
         // IPv4 Sets
         if !config.geoip.cc_deny.is_empty() {
             writeln!(out, "flush set inet {} cc_deny_ipv4", table_name).unwrap();
-            let v4: Vec<String> = cc_deny_cidrs
-                .iter()
-                .filter(|ip| matches!(ip, ipnet::IpNet::V4(_)))
-                .map(|ip| ip.to_string())
-                .collect();
-            if !v4.is_empty() {
-                writeln!(out, "add element inet {} cc_deny_ipv4 {{ {} }}", table_name, v4.join(", ")).unwrap();
-            }
+            Self::append_add_ipnet_elements(&mut out, table_name, "cc_deny_ipv4", &cc_deny_cidrs, false);
         }
 
         if !config.geoip.cc_allow.is_empty() {
             writeln!(out, "flush set inet {} cc_allow_ipv4", table_name).unwrap();
-            let v4: Vec<String> = cc_allow_cidrs
-                .iter()
-                .filter(|ip| matches!(ip, ipnet::IpNet::V4(_)))
-                .map(|ip| ip.to_string())
-                .collect();
-            if !v4.is_empty() {
-                writeln!(out, "add element inet {} cc_allow_ipv4 {{ {} }}", table_name, v4.join(", ")).unwrap();
-            }
+            Self::append_add_ipnet_elements(&mut out, table_name, "cc_allow_ipv4", &cc_allow_cidrs, false);
         }
 
         for (idx, rule) in config.geoip.cc_allow_ports.iter().enumerate() {
             let set_name = format!("cc_port_{}_v4", idx);
             writeln!(out, "flush set inet {} {}", table_name, set_name).unwrap();
             let rule_cidrs = geoip_db.get_combined_cidrs(&rule.countries);
-            let v4: Vec<String> = rule_cidrs
-                .iter()
-                .filter(|ip| matches!(ip, ipnet::IpNet::V4(_)))
-                .map(|ip| ip.to_string())
-                .collect();
-            if !v4.is_empty() {
-                writeln!(out, "add element inet {} {} {{ {} }}", table_name, set_name, v4.join(", ")).unwrap();
-            }
+            Self::append_add_ipnet_elements(&mut out, table_name, &set_name, &rule_cidrs, false);
         }
 
         // IPv6 Sets
         if config.network.enable_ipv6 {
             if !config.geoip.cc_deny.is_empty() {
                 writeln!(out, "flush set inet {} cc_deny_ipv6", table_name).unwrap();
-                let v6: Vec<String> = cc_deny_cidrs
-                    .iter()
-                    .filter(|ip| matches!(ip, ipnet::IpNet::V6(_)))
-                    .map(|ip| ip.to_string())
-                    .collect();
-                if !v6.is_empty() {
-                    writeln!(out, "add element inet {} cc_deny_ipv6 {{ {} }}", table_name, v6.join(", ")).unwrap();
-                }
+                Self::append_add_ipnet_elements(&mut out, table_name, "cc_deny_ipv6", &cc_deny_cidrs, true);
             }
 
             if !config.geoip.cc_allow.is_empty() {
                 writeln!(out, "flush set inet {} cc_allow_ipv6", table_name).unwrap();
-                let v6: Vec<String> = cc_allow_cidrs
-                    .iter()
-                    .filter(|ip| matches!(ip, ipnet::IpNet::V6(_)))
-                    .map(|ip| ip.to_string())
-                    .collect();
-                if !v6.is_empty() {
-                    writeln!(out, "add element inet {} cc_allow_ipv6 {{ {} }}", table_name, v6.join(", ")).unwrap();
-                }
+                Self::append_add_ipnet_elements(&mut out, table_name, "cc_allow_ipv6", &cc_allow_cidrs, true);
             }
 
             for (idx, rule) in config.geoip.cc_allow_ports.iter().enumerate() {
                 let set_name = format!("cc_port_{}_v6", idx);
                 writeln!(out, "flush set inet {} {}", table_name, set_name).unwrap();
                 let rule_cidrs = geoip_db.get_combined_cidrs(&rule.countries);
-                let v6: Vec<String> = rule_cidrs
-                    .iter()
-                    .filter(|ip| matches!(ip, ipnet::IpNet::V6(_)))
-                    .map(|ip| ip.to_string())
-                    .collect();
-                if !v6.is_empty() {
-                    writeln!(out, "add element inet {} {} {{ {} }}", table_name, set_name, v6.join(", ")).unwrap();
-                }
+                Self::append_add_ipnet_elements(&mut out, table_name, &set_name, &rule_cidrs, true);
             }
         }
 
@@ -117,17 +81,11 @@ impl RulesetBuilder {
         }
 
         writeln!(out, "flush set inet {} cf_proxies_v4", table_name).unwrap();
-        let v4_strs: Vec<String> = v4_subnets.iter().map(|ip| ip.to_string()).collect();
-        if !v4_strs.is_empty() {
-            writeln!(out, "add element inet {} cf_proxies_v4 {{ {} }}", table_name, v4_strs.join(", ")).unwrap();
-        }
+        Self::append_add_display_elements(&mut out, table_name, "cf_proxies_v4", v4_subnets);
 
         if config.network.enable_ipv6 {
             writeln!(out, "flush set inet {} cf_proxies_v6", table_name).unwrap();
-            let v6_strs: Vec<String> = v6_subnets.iter().map(|ip| ip.to_string()).collect();
-            if !v6_strs.is_empty() {
-                writeln!(out, "add element inet {} cf_proxies_v6 {{ {} }}", table_name, v6_strs.join(", ")).unwrap();
-            }
+            Self::append_add_display_elements(&mut out, table_name, "cf_proxies_v6", v6_subnets);
         }
 
         out
@@ -675,15 +633,64 @@ impl RulesetBuilder {
         out
     }
 
-    fn render_set_elements(out: &mut String, ips: &[ipnet::IpNet], ipv6: bool) {
-        let matching_ips: Vec<String> = ips
-            .iter()
-            .filter(|ip| if ipv6 { matches!(ip, ipnet::IpNet::V6(_)) } else { matches!(ip, ipnet::IpNet::V4(_)) })
-            .map(|ip| ip.to_string())
-            .collect();
+    fn append_add_ipnet_elements(
+        out: &mut String,
+        table_name: &str,
+        set_name: &str,
+        ips: &[ipnet::IpNet],
+        ipv6: bool,
+    ) {
+        let mut iter = ips.iter().filter(|ip| {
+            if ipv6 {
+                matches!(ip, ipnet::IpNet::V6(_))
+            } else {
+                matches!(ip, ipnet::IpNet::V4(_))
+            }
+        });
 
-        if !matching_ips.is_empty() {
-            writeln!(out, "        elements = {{ {} }}", matching_ips.join(", ")).unwrap();
+        if let Some(first) = iter.next() {
+            let _ = write!(out, "add element inet {} {} {{ {}", table_name, set_name, first);
+            for ip in iter {
+                out.push_str(", ");
+                let _ = write!(out, "{}", ip);
+            }
+            out.push_str(" }\n");
+        }
+    }
+
+    fn append_add_display_elements<T: std::fmt::Display>(
+        out: &mut String,
+        table_name: &str,
+        set_name: &str,
+        items: &[T],
+    ) {
+        if let Some((first, rest)) = items.split_first() {
+            let _ = write!(out, "add element inet {} {} {{ {}", table_name, set_name, first);
+            for item in rest {
+                out.push_str(", ");
+                let _ = write!(out, "{}", item);
+            }
+            out.push_str(" }\n");
+        }
+    }
+
+    fn render_set_elements(out: &mut String, ips: &[ipnet::IpNet], ipv6: bool) {
+        let mut iter = ips.iter().filter(|ip| {
+            if ipv6 {
+                matches!(ip, ipnet::IpNet::V6(_))
+            } else {
+                matches!(ip, ipnet::IpNet::V4(_))
+            }
+        });
+
+        if let Some(first) = iter.next() {
+            out.push_str("        elements = { ");
+            let _ = write!(out, "{}", first);
+            for ip in iter {
+                out.push_str(", ");
+                let _ = write!(out, "{}", ip);
+            }
+            out.push_str(" }\n");
         }
     }
 
