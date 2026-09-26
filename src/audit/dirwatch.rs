@@ -65,7 +65,10 @@ pub fn inspect_file(
     if let Some(ext_os) = path.extension() {
         if let Some(ext) = ext_os.to_str() {
             let ext_lower = ext.to_ascii_lowercase();
-            if scan_extensions.iter().any(|e| e.to_ascii_lowercase() == ext_lower) {
+            if scan_extensions
+                .iter()
+                .any(|e| e.to_ascii_lowercase() == ext_lower)
+            {
                 let file_type = match ext_lower.as_str() {
                     "php" => "PHP Script",
                     "py" => "Python Script",
@@ -78,7 +81,10 @@ pub fn inspect_file(
                 };
                 return Some((
                     file_type.to_string(),
-                    format!("Suspicious script file (.{}) in watched directory", ext_lower),
+                    format!(
+                        "Suspicious script file (.{}) in watched directory",
+                        ext_lower
+                    ),
                 ));
             }
         }
@@ -125,7 +131,10 @@ impl Dirwatcher {
                     Err(e) => warn!("Failed to watch directory {}: {}", path.display(), e),
                 }
             } else {
-                debug!("Dirwatch skipping non-existent directory: {}", path.display());
+                debug!(
+                    "Dirwatch skipping non-existent directory: {}",
+                    path.display()
+                );
             }
         }
 
@@ -158,11 +167,9 @@ impl Dirwatcher {
         match event.kind {
             EventKind::Create(_) | EventKind::Modify(_) => {
                 for path in event.paths {
-                    if let Some((file_type, reason)) = inspect_file(
-                        &path,
-                        &self.config.scan_extensions,
-                        self.config.check_elf,
-                    ) {
+                    if let Some((file_type, reason)) =
+                        inspect_file(&path, &self.config.scan_extensions, self.config.check_elf)
+                    {
                         let path_str = path.display().to_string();
                         let mut quarantined = false;
 
@@ -219,7 +226,8 @@ mod tests {
         // Write pseudo ELF file
         {
             let mut f = File::create(&elf_path).unwrap();
-            f.write_all(&[0x7f, b'E', b'L', b'F', 0x02, 0x01, 0x01, 0x00]).unwrap();
+            f.write_all(&[0x7f, b'E', b'L', b'F', 0x02, 0x01, 0x01, 0x00])
+                .unwrap();
         }
 
         // Write plain text file
@@ -299,7 +307,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_dirwatch_async_event_handling() {
-        let temp_dir = std::env::temp_dir().join(format!("fwbull_test_dir_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let temp_dir = std::env::temp_dir().join(format!(
+            "fwbull_test_dir_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         let _ = std::fs::create_dir_all(&temp_dir);
 
         let bus = EventBus::default();
@@ -346,11 +360,19 @@ mod tests {
             }
         }
 
-        assert!(found.is_some(), "Timed out waiting for ExploitDetected event");
+        assert!(
+            found.is_some(),
+            "Timed out waiting for ExploitDetected event"
+        );
         let event = found.unwrap();
 
         match event {
-            SecurityEvent::ExploitDetected { path, file_type, quarantined, .. } => {
+            SecurityEvent::ExploitDetected {
+                path,
+                file_type,
+                quarantined,
+                ..
+            } => {
                 assert!(path.contains("webshell.php"));
                 assert_eq!(file_type, "PHP Script");
                 assert!(quarantined);

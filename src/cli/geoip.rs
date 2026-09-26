@@ -82,7 +82,9 @@ pub async fn handle_geoip_update<B: FirewallBackend>(
         None
     };
 
-    let results = syncer.sync_all(&target_countries, v4_url, v6_url, &db_dir).await;
+    let results = syncer
+        .sync_all(&target_countries, v4_url, v6_url, &db_dir)
+        .await;
 
     let mut success_count = 0;
     let mut total_cidrs = 0;
@@ -115,7 +117,9 @@ pub async fn handle_geoip_update<B: FirewallBackend>(
 
     if reload {
         if !config.geoip.enabled {
-            println!("Notice: [geoip.enabled] is false in fwbull.toml. Skipping nftables set reload.");
+            println!(
+                "Notice: [geoip.enabled] is false in fwbull.toml. Skipping nftables set reload."
+            );
         } else {
             println!("Applying atomic reload to nftables GeoIP sets...");
             let mut db = GeoIpDatabase::new();
@@ -129,7 +133,10 @@ pub async fn handle_geoip_update<B: FirewallBackend>(
                     }
                 }
                 Err(e) => {
-                    eprintln!("  ✗ Failed to load updated GeoIP files from {:?}: {}", db_dir, e);
+                    eprintln!(
+                        "  ✗ Failed to load updated GeoIP files from {:?}: {}",
+                        db_dir, e
+                    );
                 }
             }
         }

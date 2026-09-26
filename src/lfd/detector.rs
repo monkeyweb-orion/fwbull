@@ -4,10 +4,10 @@
  * Assisted by: Gemini AI
  */
 
+use crate::config::CustomRuleConfig;
 use regex::Regex;
 use std::net::IpAddr;
 use std::str::FromStr;
-use crate::config::CustomRuleConfig;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthFailureEvent {
@@ -72,17 +72,10 @@ impl AuthLogDetector {
                     .expect("Valid regex"),
                 ports: vec![25, 465, 587],
             },
-            // Nginx / Apache 404 scanning or exploit probes
+            // Nginx / Apache 404 scanning or exploit probes (direct client IP)
             AuthRule {
                 service: "web".to_string(),
                 regex: Regex::new(r#"(?P<ip>[0-9a-fA-F\.\:]+) - - \[.*?\] "(?:GET|POST|HEAD) \S+ HTTP\/[0-9\.]+" (?:404|403) "#)
-                    .expect("Valid regex"),
-                ports: vec![80, 443],
-            },
-            // Reverse Proxy with X-Forwarded-For / X-Real-IP (Traefik, Nginx, Ingress)
-            AuthRule {
-                service: "proxy".to_string(),
-                regex: Regex::new(r#"(?:X-Forwarded-For|X-Real-IP):\s*["']?(?P<ip>[0-9a-fA-F\.\:]+)["']?.*(?:401|403|404)"#)
                     .expect("Valid regex"),
                 ports: vec![80, 443],
             },
@@ -120,19 +113,20 @@ impl AuthLogDetector {
     /// Process a single log line. Returns an `AuthFailureEvent` if a failure pattern is detected.
     /// Handles standard syslog/plain text lines as well as Docker JSON formatted log records.
     pub fn detect(&self, line: &str) -> Option<AuthFailureEvent> {
-        let line_to_check: std::borrow::Cow<str> = if line.starts_with('{') && line.contains(r#""log""#) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
-                if let Some(log_str) = v.get("log").and_then(|l| l.as_str()) {
-                    std::borrow::Cow::Owned(log_str.to_string())
+        let line_to_check: std::borrow::Cow<str> =
+            if line.starts_with('{') && line.contains(r#""log""#) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                    if let Some(log_str) = v.get("log").and_then(|l| l.as_str()) {
+                        std::borrow::Cow::Owned(log_str.to_string())
+                    } else {
+                        std::borrow::Cow::Borrowed(line)
+                    }
                 } else {
                     std::borrow::Cow::Borrowed(line)
                 }
             } else {
                 std::borrow::Cow::Borrowed(line)
-            }
-        } else {
-            std::borrow::Cow::Borrowed(line)
-        };
+            };
 
         for rule in &self.rules {
             if let Some(caps) = rule.regex.captures(&line_to_check) {
@@ -174,7 +168,8 @@ mod tests {
     #[test]
     fn test_detect_invalid_user() {
         let detector = AuthLogDetector::new();
-        let log = "Sep 10 20:15:35 server sshd[12346]: Invalid user admin from 203.0.113.88 port 43210";
+        let log =
+            "Sep 10 20:15:35 server sshd[12346]: Invalid user admin from 203.0.113.88 port 43210";
         let event = detector.detect(log).unwrap();
         assert_eq!(event.service, "sshd");
         assert_eq!(event.ip, IpAddr::from_str("203.0.113.88").unwrap());
@@ -211,8 +206,13 @@ mod tests {
             },
         ];
 
-        let default_ports = vec![crate::config::PortRange::single(80), crate::config::PortRange::single(443)];
-        let detector = AuthLogDetector::from_custom_rules("custom-watcher", &default_ports, &custom_rules).unwrap();
+        let default_ports = vec![
+            crate::config::PortRange::single(80),
+            crate::config::PortRange::single(443),
+        ];
+        let detector =
+            AuthLogDetector::from_custom_rules("custom-watcher", &default_ports, &custom_rules)
+                .unwrap();
 
         let nginx_log = r#"198.51.100.77 - - [11/Sep/2026:20:00:00 +0000] "POST /wp-login.php HTTP/1.1" 200 4524"#;
         let event = detector.detect(nginx_log).unwrap();
@@ -237,12 +237,20 @@ mod tests {
     }
 
     #[test]
-    fn test_proxy_header_detection() {
+    fn test_unauthenticated_proxy_headers_ignored() {
         let detector = AuthLogDetector::new();
         let proxy_log = r#"traefik: X-Forwarded-For: "198.51.100.99" - GET /admin 403"#;
-        let event = detector.detect(proxy_log).unwrap();
-        assert_eq!(event.service, "proxy");
+        // Default detector MUST NOT extract untrusted X-Forwarded-For headers to prevent IP spoofing DoS
+        assert!(detector.detect(proxy_log).is_none());
+    }
+
+    #[test]
+    fn test_direct_web_log_detection() {
+        let detector = AuthLogDetector::new();
+        let web_log = r#"198.51.100.99 - - [10/Sep/2026:20:15:32 +0000] "GET /wp-admin.php HTTP/1.1" 404 1234"#;
+        let event = detector.detect(web_log).unwrap();
+        assert_eq!(event.service, "web");
         assert_eq!(event.ip, IpAddr::from_str("198.51.100.99").unwrap());
+        assert_eq!(event.ports, vec![80, 443]);
     }
 }
-

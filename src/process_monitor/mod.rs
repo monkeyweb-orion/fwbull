@@ -52,7 +52,10 @@ impl ProcessMonitorService {
             Ok(c) => c,
             Err(e) => {
                 error!("Failed to open Netlink Proc Connector socket: {}", e);
-                return Err(anyhow::anyhow!("Netlink Proc Connector initialization failed: {}", e));
+                return Err(anyhow::anyhow!(
+                    "Netlink Proc Connector initialization failed: {}",
+                    e
+                ));
             }
         };
 

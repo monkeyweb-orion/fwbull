@@ -107,7 +107,11 @@ impl SignedClusterPacket {
         Self { message, signature }
     }
 
-    pub fn verify(&self, secret: &str, max_skew_secs: u64) -> Result<&ClusterMessage, PacketVerifyError> {
+    pub fn verify(
+        &self,
+        secret: &str,
+        max_skew_secs: u64,
+    ) -> Result<&ClusterMessage, PacketVerifyError> {
         if self.message.version != CLUSTER_PROTOCOL_VERSION {
             return Err(PacketVerifyError::VersionMismatch {
                 expected: CLUSTER_PROTOCOL_VERSION,
@@ -149,14 +153,18 @@ impl SignedClusterPacket {
 
 fn compute_signature(message: &ClusterMessage, secret: &str) -> String {
     let payload = serde_json::to_vec(message).unwrap_or_default();
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
-        .expect("HMAC can take key of any size");
+    let mut mac =
+        HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC can take key of any size");
     mac.update(&payload);
     let result = mac.finalize();
     hex::encode(result.into_bytes())
 }
 
-fn verify_signature_constant_time(message: &ClusterMessage, secret: &str, signature_hex: &str) -> bool {
+fn verify_signature_constant_time(
+    message: &ClusterMessage,
+    secret: &str,
+    signature_hex: &str,
+) -> bool {
     let Ok(sig_bytes) = hex::decode(signature_hex) else {
         return false;
     };
@@ -217,6 +225,9 @@ mod tests {
 
         let packet = SignedClusterPacket::sign(msg, secret);
         let res = packet.verify(secret, 30);
-        assert!(matches!(res, Err(PacketVerifyError::ClockSkewExceeded { .. })));
+        assert!(matches!(
+            res,
+            Err(PacketVerifyError::ClockSkewExceeded { .. })
+        ));
     }
 }

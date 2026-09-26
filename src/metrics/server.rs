@@ -29,7 +29,11 @@ impl MetricsServer {
     /// Run the async HTTP metrics server until shutdown is received.
     pub async fn run(&self, mut shutdown_rx: watch::Receiver<bool>) -> anyhow::Result<()> {
         let listener = TcpListener::bind(&self.bind_addr).await.map_err(|e| {
-            anyhow::anyhow!("Failed to bind Metrics HTTP server to {}: {}", self.bind_addr, e)
+            anyhow::anyhow!(
+                "Failed to bind Metrics HTTP server to {}: {}",
+                self.bind_addr,
+                e
+            )
         })?;
 
         info!(

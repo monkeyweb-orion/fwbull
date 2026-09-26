@@ -5,9 +5,9 @@
  */
 
 pub mod bus;
-pub mod webhook;
-pub mod script;
 pub mod ipc;
+pub mod script;
+pub mod webhook;
 
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -170,7 +170,12 @@ impl SecurityEvent {
         }
     }
 
-    pub fn temp_ban(ip: IpAddr, service: impl Into<String>, duration_secs: u64, reason: impl Into<String>) -> Self {
+    pub fn temp_ban(
+        ip: IpAddr,
+        service: impl Into<String>,
+        duration_secs: u64,
+        reason: impl Into<String>,
+    ) -> Self {
         Self::temp_ban_with_ports(ip, service, Vec::new(), duration_secs, reason)
     }
 
@@ -191,7 +196,12 @@ impl SecurityEvent {
         }
     }
 
-    pub fn permanent_ban(ip: IpAddr, service: impl Into<String>, ban_count: usize, reason: impl Into<String>) -> Self {
+    pub fn permanent_ban(
+        ip: IpAddr,
+        service: impl Into<String>,
+        ban_count: usize,
+        reason: impl Into<String>,
+    ) -> Self {
         Self::permanent_ban_with_ports(ip, service, Vec::new(), ban_count, reason)
     }
 
@@ -220,7 +230,12 @@ impl SecurityEvent {
         }
     }
 
-    pub fn portscan(ip: IpAddr, ports: Vec<u16>, duration_secs: u64, reason: impl Into<String>) -> Self {
+    pub fn portscan(
+        ip: IpAddr,
+        ports: Vec<u16>,
+        duration_secs: u64,
+        reason: impl Into<String>,
+    ) -> Self {
         Self::Portscan {
             ip,
             ports,
@@ -302,9 +317,13 @@ impl SecurityEvent {
 
     pub fn ports_string(&self) -> String {
         match self {
-            Self::TempBan { ports, .. } | Self::PermanentBan { ports, .. } | Self::Portscan { ports, .. } => {
-                ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")
-            }
+            Self::TempBan { ports, .. }
+            | Self::PermanentBan { ports, .. }
+            | Self::Portscan { ports, .. } => ports
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
             Self::PortKnock { target_port, .. } => target_port.to_string(),
             _ => String::new(),
         }
@@ -366,7 +385,13 @@ mod tests {
     #[test]
     fn test_script_dispatcher_formatting() {
         let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
-        let event = SecurityEvent::temp_ban_with_ports(ip, "dovecot", vec![143, 993], 1800, "IMAP auth fail");
+        let event = SecurityEvent::temp_ban_with_ports(
+            ip,
+            "dovecot",
+            vec![143, 993],
+            1800,
+            "IMAP auth fail",
+        );
 
         let dispatcher = script::ScriptDispatcher::new(
             Some("python3 alert.py --ip {ip} --service {service} --reason '{reason}' --ports '{ports}' --ts {timestamp}".to_string()),
@@ -407,7 +432,8 @@ mod tests {
         assert!(proc_formatted.contains("--exe '/tmp/miner'"));
         assert!(proc_formatted.contains("--user 'www-data'"));
         assert!(proc_formatted.contains("--killed true"));
-        assert!(proc_formatted.contains("--reason 'Binary executed from forbidden directory \\'/tmp\\''"));
+        assert!(proc_formatted
+            .contains("--reason 'Binary executed from forbidden directory \\'/tmp\\''"));
     }
 
     #[test]
@@ -426,4 +452,3 @@ mod tests {
         assert!(dispatcher.should_dispatch(&perm_event));
     }
 }
-

@@ -41,7 +41,11 @@ impl WebhookDispatcher {
 
     pub async fn dispatch(&self, event: SecurityEvent) {
         if !self.should_dispatch(&event) {
-            debug!("Event {} filtered out for webhook {}", event.action_name(), self.url);
+            debug!(
+                "Event {} filtered out for webhook {}",
+                event.action_name(),
+                self.url
+            );
             return;
         }
 
@@ -53,7 +57,11 @@ impl WebhookDispatcher {
             match client.post(&url).json(&event).send().await {
                 Ok(response) => {
                     if response.status().is_success() {
-                        info!("Webhook delivered successfully to {} (HTTP {})", url, response.status());
+                        info!(
+                            "Webhook delivered successfully to {} (HTTP {})",
+                            url,
+                            response.status()
+                        );
                     } else {
                         warn!(
                             "Webhook to {} returned non-success status: HTTP {}",

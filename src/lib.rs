@@ -4,20 +4,19 @@
  * Assisted by: Gemini AI
  */
 
-pub mod config;
-pub mod firewall;
-pub mod cli;
-pub mod lfd;
-pub mod portscan;
-pub mod audit;
-pub mod events;
-pub mod service;
-pub mod cluster;
-pub mod auth;
-pub mod metrics;
-pub mod threat_intel;
-pub mod edge;
 pub mod api;
-pub mod process_monitor;
+pub mod audit;
+pub mod auth;
+pub mod cli;
+pub mod cluster;
+pub mod config;
 pub mod daemon;
-
+pub mod edge;
+pub mod events;
+pub mod firewall;
+pub mod lfd;
+pub mod metrics;
+pub mod portscan;
+pub mod process_monitor;
+pub mod service;
+pub mod threat_intel;

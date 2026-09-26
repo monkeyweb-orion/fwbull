@@ -118,8 +118,13 @@ impl CloudflareReporter {
         for (ip, entry) in expired {
             let client = self.client.clone();
             tokio::spawn(async move {
-                debug!("Cleaning up expired Cloudflare rule {} for IP {}", entry.rule_id, ip);
-                let _ = client.delete_rule_by_target(&entry.target_type, &entry.target_id, &entry.rule_id).await;
+                debug!(
+                    "Cleaning up expired Cloudflare rule {} for IP {}",
+                    entry.rule_id, ip
+                );
+                let _ = client
+                    .delete_rule_by_target(&entry.target_type, &entry.target_id, &entry.rule_id)
+                    .await;
             });
         }
     }
@@ -131,15 +136,28 @@ impl CloudflareReporter {
             .as_secs();
 
         match event {
-            SecurityEvent::TempBan { ip, service, duration_secs, reason, .. } => {
+            SecurityEvent::TempBan {
+                ip,
+                service,
+                duration_secs,
+                reason,
+                ..
+            } => {
                 if self.config.sync_temp_bans {
                     let expires_at = Some(now_secs + duration_secs);
-                    self.dispatch_ban(&ip.to_string(), &service, &reason, expires_at).await;
+                    self.dispatch_ban(&ip.to_string(), &service, &reason, expires_at)
+                        .await;
                 }
             }
-            SecurityEvent::PermanentBan { ip, service, reason, .. } => {
+            SecurityEvent::PermanentBan {
+                ip,
+                service,
+                reason,
+                ..
+            } => {
                 if self.config.sync_perm_bans {
-                    self.dispatch_ban(&ip.to_string(), &service, &reason, None).await;
+                    self.dispatch_ban(&ip.to_string(), &service, &reason, None)
+                        .await;
                 }
             }
             SecurityEvent::Unban { ip, .. } => {
@@ -149,7 +167,13 @@ impl CloudflareReporter {
         }
     }
 
-    async fn dispatch_ban(&self, ip_str: &str, service: &str, reason: &str, expires_at: Option<u64>) {
+    async fn dispatch_ban(
+        &self,
+        ip_str: &str,
+        service: &str,
+        reason: &str,
+        expires_at: Option<u64>,
+    ) {
         let client = self.client.clone();
         let state = self.state.clone();
         let state_file = self.state_file.clone();
@@ -162,10 +186,16 @@ impl CloudflareReporter {
         let watcher_zone = self.watcher_zones.get(service).cloned();
 
         tokio::spawn(async move {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
 
             if let Some(zone_id) = watcher_zone {
-                debug!("Dispatching Cloudflare rule for {} to watcher zone {}", ip_str, zone_id);
+                debug!(
+                    "Dispatching Cloudflare rule for {} to watcher zone {}",
+                    ip_str, zone_id
+                );
                 match client.add_ip_rule_zone(&zone_id, &ip_str, &reason).await {
                     Ok(rule_id) => {
                         let mut state_guard = state.lock().await;
@@ -185,8 +215,14 @@ impl CloudflareReporter {
                 }
             } else if !config.account_id.is_empty() {
                 // Priority 2: Account-Level Rule
-                debug!("Dispatching Cloudflare rule for {} to account {}", ip_str, config.account_id);
-                match client.add_ip_rule_account(&config.account_id, &ip_str, &reason).await {
+                debug!(
+                    "Dispatching Cloudflare rule for {} to account {}",
+                    ip_str, config.account_id
+                );
+                match client
+                    .add_ip_rule_account(&config.account_id, &ip_str, &reason)
+                    .await
+                {
                     Ok(rule_id) => {
                         let mut state_guard = state.lock().await;
                         state_guard.add_rule(
@@ -201,7 +237,10 @@ impl CloudflareReporter {
                         );
                         let _ = state_guard.save_to_file(&state_file);
                     }
-                    Err(e) => warn!("Failed to add Cloudflare edge rule to account {}: {}", config.account_id, e),
+                    Err(e) => warn!(
+                        "Failed to add Cloudflare edge rule to account {}: {}",
+                        config.account_id, e
+                    ),
                 }
             } else {
                 // Priority 3: Multi-Zone List
@@ -214,19 +253,23 @@ impl CloudflareReporter {
                             state_guard.add_rule(
                                 &ip_str,
                                 EdgeRuleEntry {
-                                target_type: "default".to_string(),
-                                target_id: String::new(),
-                                rule_id,
-                                created_at: now,
-                                expires_at,
-                            },
+                                    target_type: "default".to_string(),
+                                    target_id: String::new(),
+                                    rule_id,
+                                    created_at: now,
+                                    expires_at,
+                                },
                             );
                             let _ = state_guard.save_to_file(&state_file);
                         }
                         Err(e) => warn!("Failed to sync ban to Cloudflare edge: {}", e),
                     }
                 } else {
-                    debug!("Dispatching Cloudflare rule for {} to {} zones in parallel", ip_str, zones.len());
+                    debug!(
+                        "Dispatching Cloudflare rule for {} to {} zones in parallel",
+                        ip_str,
+                        zones.len()
+                    );
                     let mut set = tokio::task::JoinSet::new();
                     for zone_id in zones {
                         let client = client.clone();
@@ -254,7 +297,10 @@ impl CloudflareReporter {
                                         },
                                     );
                                 }
-                                Err(e) => warn!("Failed to sync ban for IP {} to Cloudflare zone {}: {}", ip_str, zone_id, e),
+                                Err(e) => warn!(
+                                    "Failed to sync ban for IP {} to Cloudflare zone {}: {}",
+                                    ip_str, zone_id, e
+                                ),
                             }
                         }
                     }
@@ -280,7 +326,10 @@ impl CloudflareReporter {
 
             tokio::spawn(async move {
                 for entry in rules {
-                    if let Err(e) = client.delete_rule_by_target(&entry.target_type, &entry.target_id, &entry.rule_id).await {
+                    if let Err(e) = client
+                        .delete_rule_by_target(&entry.target_type, &entry.target_id, &entry.rule_id)
+                        .await
+                    {
                         warn!(
                             "Failed to delete Cloudflare edge rule {} ({}) for unbanned IP {}: {}",
                             entry.rule_id, entry.target_type, ip_str, e
@@ -298,7 +347,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_reporter_initialization_loads_existing_state() {
-        let temp_dir = std::env::temp_dir().join(format!("cf_reporter_test_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("cf_reporter_test_{}", std::process::id()));
         let state_file = temp_dir.join("test_state.json");
 
         let mut initial_state = CloudflareEdgeState::new();
@@ -340,7 +390,10 @@ mod tests {
         let event_bus = EventBus::new(10);
         let reporter = CloudflareReporter::with_watcher_zones(config, event_bus, watcher_zones);
 
-        assert_eq!(reporter.watcher_zones.get("nginx-app").map(|s| s.as_str()), Some("zone_custom"));
+        assert_eq!(
+            reporter.watcher_zones.get("nginx-app").map(|s| s.as_str()),
+            Some("zone_custom")
+        );
         assert_eq!(reporter.config.account_id, "acc_global");
     }
 }

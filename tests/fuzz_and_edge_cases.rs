@@ -56,7 +56,11 @@ fn test_fuzz_lfd_log_parser_and_redos() {
         let start = std::time::Instant::now();
         let _ = detector.detect(line);
         let elapsed = start.elapsed();
-        assert!(elapsed.as_millis() < 500, "Log parser ReDoS timeout detected: {:?}", elapsed);
+        assert!(
+            elapsed.as_millis() < 500,
+            "Log parser ReDoS timeout detected: {:?}",
+            elapsed
+        );
     }
 }
 
@@ -78,16 +82,23 @@ fn test_fuzz_custom_lfd_rules() {
         };
         // Rule compilation or matching must be handled safely
         let res = AuthLogDetector::from_custom_rules("test", &[], &[rule]);
-        assert!(res.is_err(), "Invalid regex was expected to fail gracefully");
+        assert!(
+            res.is_err(),
+            "Invalid regex was expected to fail gracefully"
+        );
     }
 }
 
 #[test]
 fn test_all_production_profiles_parse_successfully() {
     let profiles_dir = std::path::Path::new("examples/profiles");
-    assert!(profiles_dir.exists(), "examples/profiles directory must exist");
+    assert!(
+        profiles_dir.exists(),
+        "examples/profiles directory must exist"
+    );
 
-    let entries = std::fs::read_dir(profiles_dir).expect("Failed to read examples/profiles directory");
+    let entries =
+        std::fs::read_dir(profiles_dir).expect("Failed to read examples/profiles directory");
     let mut profile_count = 0;
 
     for entry in entries {
@@ -103,12 +114,25 @@ fn test_all_production_profiles_parse_successfully() {
                 config.err()
             );
             let cfg = config.unwrap();
-            assert!(!cfg.network.table_name.is_empty(), "Table name must not be empty in {:?}", path);
-            if path.file_name().and_then(|s| s.to_str()) == Some("03-kubernetes-docker-container.toml") {
-                assert!(cfg.containers.enabled, "03-kubernetes-docker-container.toml must explicitly enable containers");
+            assert!(
+                !cfg.network.table_name.is_empty(),
+                "Table name must not be empty in {:?}",
+                path
+            );
+            if path.file_name().and_then(|s| s.to_str())
+                == Some("03-kubernetes-docker-container.toml")
+            {
+                assert!(
+                    cfg.containers.enabled,
+                    "03-kubernetes-docker-container.toml must explicitly enable containers"
+                );
             }
         }
     }
 
-    assert!(profile_count >= 8, "Expected at least 8 production profiles, found {}", profile_count);
+    assert!(
+        profile_count >= 8,
+        "Expected at least 8 production profiles, found {}",
+        profile_count
+    );
 }

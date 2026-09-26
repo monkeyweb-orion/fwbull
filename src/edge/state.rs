@@ -34,7 +34,10 @@ impl CloudflareEdgeState {
     /// Load edge state from a JSON file, returning empty state on missing file or parse error
     pub fn load_from_file(path: &Path) -> Self {
         if !path.exists() {
-            debug!("Cloudflare state file {:?} does not exist. Starting empty.", path);
+            debug!(
+                "Cloudflare state file {:?} does not exist. Starting empty.",
+                path
+            );
             return Self::default();
         }
 
@@ -208,7 +211,8 @@ mod tests {
 
     #[test]
     fn test_atomic_file_persistence() {
-        let temp_dir = std::env::temp_dir().join(format!("fwbull_test_state_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("fwbull_test_state_{}", std::process::id()));
         let state_path = temp_dir.join("rules.json");
 
         let mut state = CloudflareEdgeState::new();
@@ -223,12 +227,17 @@ mod tests {
             },
         );
 
-        state.save_to_file(&state_path).expect("failed to save state");
+        state
+            .save_to_file(&state_path)
+            .expect("failed to save state");
         assert!(state_path.exists());
 
         let loaded = CloudflareEdgeState::load_from_file(&state_path);
         assert_eq!(loaded.total_rules_count(), 1);
-        assert_eq!(loaded.rules.get("203.0.113.5").unwrap()[0].rule_id, "rule_xxx");
+        assert_eq!(
+            loaded.rules.get("203.0.113.5").unwrap()[0].rule_id,
+            "rule_xxx"
+        );
 
         // Clean up
         let _ = fs::remove_dir_all(&temp_dir);

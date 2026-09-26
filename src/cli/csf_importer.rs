@@ -61,13 +61,34 @@ impl CsfImportResult {
         out.push_str(&format!("  ICMP OUT: {}\n\n", self.config.ports.icmp_out));
 
         out.push_str("--- LFD & DoS Settings ---\n");
-        out.push_str(&format!("  LFD Enabled       : {}\n", self.config.lfd.enabled));
-        out.push_str(&format!("  Max Failures      : {}\n", self.config.lfd.max_failures));
-        out.push_str(&format!("  Failure Window    : {}s\n", self.config.lfd.failure_window_secs));
-        out.push_str(&format!("  Temp Ban Duration : {}s\n", self.config.lfd.temp_ban_secs));
-        out.push_str(&format!("  Perm Block Enabled: {}\n", self.config.lfd.perm_block_enabled));
-        out.push_str(&format!("  Perm Threshold    : {}\n", self.config.lfd.perm_block_count));
-        out.push_str(&format!("  SYN Flood Enabled : {}\n", self.config.synflood.enabled));
+        out.push_str(&format!(
+            "  LFD Enabled       : {}\n",
+            self.config.lfd.enabled
+        ));
+        out.push_str(&format!(
+            "  Max Failures      : {}\n",
+            self.config.lfd.max_failures
+        ));
+        out.push_str(&format!(
+            "  Failure Window    : {}s\n",
+            self.config.lfd.failure_window_secs
+        ));
+        out.push_str(&format!(
+            "  Temp Ban Duration : {}s\n",
+            self.config.lfd.temp_ban_secs
+        ));
+        out.push_str(&format!(
+            "  Perm Block Enabled: {}\n",
+            self.config.lfd.perm_block_enabled
+        ));
+        out.push_str(&format!(
+            "  Perm Threshold    : {}\n",
+            self.config.lfd.perm_block_count
+        ));
+        out.push_str(&format!(
+            "  SYN Flood Enabled : {}\n",
+            self.config.synflood.enabled
+        ));
 
         if !self.warnings.is_empty() {
             out.push_str("\n--- Warnings & Notices ---\n");
@@ -199,10 +220,13 @@ impl CsfParser {
                 .or_else(|| part.split_once('_'))
                 .or_else(|| part.split_once(".."))
             {
-                if let (Ok(s), Ok(e)) = (start_s.trim().parse::<u16>(), end_s.trim().parse::<u16>()) {
+                if let (Ok(s), Ok(e)) = (start_s.trim().parse::<u16>(), end_s.trim().parse::<u16>())
+                {
                     match PortRange::range(s, e) {
                         Ok(range) => ports.push(range),
-                        Err(e_err) => warnings.push(format!("Invalid port range '{}-{}': {}", s, e, e_err)),
+                        Err(e_err) => {
+                            warnings.push(format!("Invalid port range '{}-{}': {}", s, e, e_err))
+                        }
                     }
                 } else {
                     warnings.push(format!("Could not parse port range '{}'", part));
@@ -228,7 +252,9 @@ impl CsfParser {
             }
 
             let (ip_part, comment_part) = match line.split_once('#') {
-                Some((ip_str, comment_str)) => (ip_str.trim(), Some(comment_str.trim().to_string())),
+                Some((ip_str, comment_str)) => {
+                    (ip_str.trim(), Some(comment_str.trim().to_string()))
+                }
                 None => (line.trim(), None),
             };
 
@@ -319,7 +345,10 @@ impl CsfParser {
             }
         }
 
-        if let Some(val) = raw_map.get("DROP_LOGGING").or_else(|| raw_map.get("DROP_NOLOG")) {
+        if let Some(val) = raw_map
+            .get("DROP_LOGGING")
+            .or_else(|| raw_map.get("DROP_NOLOG"))
+        {
             config.general.log_dropped_packets = val == "1";
             migrated.push(("DROP_LOGGING".to_string(), val.clone()));
         }
@@ -379,7 +408,8 @@ impl CsfParser {
 
         if let Some(val) = raw_map.get("ETH_DEVICE") {
             if !val.is_empty() {
-                config.network.protected_interfaces = val.split(',').map(|s| s.trim().to_string()).collect();
+                config.network.protected_interfaces =
+                    val.split(',').map(|s| s.trim().to_string()).collect();
                 migrated.push(("ETH_DEVICE".to_string(), val.clone()));
             }
         }
@@ -560,7 +590,13 @@ UNKNOWN_PERL_DIRECTIVE = "foobar"
 
     #[test]
     fn test_import_from_file_and_save() {
-        let temp_dir = std::env::temp_dir().join(format!("fwbull_test_csf_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let temp_dir = std::env::temp_dir().join(format!(
+            "fwbull_test_csf_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir_all(&temp_dir).unwrap();
 
         let csf_conf = temp_dir.join("csf.conf");

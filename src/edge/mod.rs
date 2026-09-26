@@ -13,5 +13,3 @@ pub use cloudflare::CloudflareClient;
 pub use origin::CloudflareOriginSyncer;
 pub use reporter::CloudflareReporter;
 pub use state::{CloudflareEdgeState, EdgeRuleEntry};
-
-

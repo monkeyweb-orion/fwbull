@@ -74,7 +74,8 @@ impl ScriptDispatcher {
         let mut out = String::with_capacity(val.len() * 2);
         for c in val.chars() {
             match c {
-                ';' | '&' | '|' | '`' | '$' | '(' | ')' | '<' | '>' | '\\' | '"' | '\'' | '\n' | '\r' => {
+                ';' | '&' | '|' | '`' | '$' | '(' | ')' | '<' | '>' | '\\' | '"' | '\'' | '\n'
+                | '\r' => {
                     out.push('\\');
                     out.push(c);
                 }
@@ -86,7 +87,9 @@ impl ScriptDispatcher {
     }
 
     pub fn format_command(&self, template: &str, event: &SecurityEvent) -> String {
-        let ip_str = Self::sanitize_placeholder_value(&event.ip().map(|i| i.to_string()).unwrap_or_default());
+        let ip_str = Self::sanitize_placeholder_value(
+            &event.ip().map(|i| i.to_string()).unwrap_or_default(),
+        );
         let service_str = Self::sanitize_placeholder_value(event.service());
         let reason_str = Self::sanitize_placeholder_value(event.reason());
         let action_str = Self::sanitize_placeholder_value(event.action_name());
@@ -101,7 +104,15 @@ impl ScriptDispatcher {
             .replace("{ports}", &ports_str)
             .replace("{timestamp}", &timestamp_str);
 
-        if let SecurityEvent::ProcessAlert { pid, name, exe_path, username, killed, .. } = event {
+        if let SecurityEvent::ProcessAlert {
+            pid,
+            name,
+            exe_path,
+            username,
+            killed,
+            ..
+        } = event
+        {
             let pid_str = Self::sanitize_placeholder_value(&pid.to_string());
             let name_str = Self::sanitize_placeholder_value(name);
             let exe_str = Self::sanitize_placeholder_value(exe_path);
@@ -155,14 +166,25 @@ impl ScriptDispatcher {
             let mut cmd = Command::new("sh");
             cmd.arg("-c").arg(&cmd_str);
             cmd.env("FWBULL_EVENT_ACTION", event.action_name());
-            cmd.env("FWBULL_EVENT_IP", event.ip().map(|i| i.to_string()).unwrap_or_default());
+            cmd.env(
+                "FWBULL_EVENT_IP",
+                event.ip().map(|i| i.to_string()).unwrap_or_default(),
+            );
             cmd.env("FWBULL_EVENT_SERVICE", event.service());
             cmd.env("FWBULL_EVENT_REASON", event.reason());
             cmd.env("FWBULL_EVENT_PORTS", event.ports_string());
             cmd.env("FWBULL_EVENT_TIMESTAMP", event.timestamp().to_string());
             cmd.env("FWBULL_EVENT_PAYLOAD", payload_json);
 
-            if let SecurityEvent::ProcessAlert { pid, name, exe_path, username, killed, .. } = &event {
+            if let SecurityEvent::ProcessAlert {
+                pid,
+                name,
+                exe_path,
+                username,
+                killed,
+                ..
+            } = &event
+            {
                 cmd.env("FWBULL_EVENT_PID", pid.to_string());
                 cmd.env("FWBULL_EVENT_PROCESS_NAME", name);
                 cmd.env("FWBULL_EVENT_EXE_PATH", exe_path);
@@ -253,4 +275,3 @@ mod tests {
         assert!(formatted.contains("Brute-force\\; cat /etc/shadow \\> /tmp/pwned #"));
     }
 }
-

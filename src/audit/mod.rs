@@ -4,9 +4,9 @@
  * Assisted by: Gemini AI
  */
 
-pub mod proc;
 pub mod analyzer;
 pub mod dirwatch;
+pub mod proc;
 pub mod procwatch;
 
 pub use dirwatch::Dirwatcher;

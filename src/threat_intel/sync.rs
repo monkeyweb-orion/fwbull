@@ -113,10 +113,105 @@ impl ThreatCache {
     }
 }
 
+pub const MAX_FEED_BODY_BYTES: usize = 20 * 1024 * 1024; // 20 MB
+
+/// Returns true if parent subnet contains child subnet.
+pub fn ipnet_contains(parent: &IpNet, child: &IpNet) -> bool {
+    match (parent, child) {
+        (IpNet::V4(p), IpNet::V4(c)) => {
+            p.prefix_len() <= c.prefix_len() && p.contains(&c.network())
+        }
+        (IpNet::V6(p), IpNet::V6(c)) => {
+            p.prefix_len() <= c.prefix_len() && p.contains(&c.network())
+        }
+        _ => false,
+    }
+}
+
+/// Returns true if two subnets overlap (i.e. either contains the other).
+pub fn ipnet_overlaps(a: &IpNet, b: &IpNet) -> bool {
+    ipnet_contains(a, b) || ipnet_contains(b, a)
+}
+
+/// Check if a subnet is a bogon, default route, link-local, loopback, or overlaps with configured allowlist.
+pub fn is_bogon_or_dangerous_subnet(net: &IpNet, allow_ips: &[IpNet]) -> bool {
+    // Default routes (0.0.0.0/0 or ::/0)
+    if net.prefix_len() == 0 {
+        return true;
+    }
+
+    match net {
+        IpNet::V4(v4) => {
+            let addr = v4.addr();
+            let octets = addr.octets();
+            // Loopback 127.0.0.0/8
+            if octets[0] == 127 || addr.is_loopback() {
+                return true;
+            }
+            // "This host on this network" 0.0.0.0/8
+            if octets[0] == 0 {
+                return true;
+            }
+            // Link-local 169.254.0.0/16
+            if octets[0] == 169 && octets[1] == 254 {
+                return true;
+            }
+            // Broadcast 255.255.255.255/32
+            if addr.is_broadcast() {
+                return true;
+            }
+        }
+        IpNet::V6(v6) => {
+            let addr = v6.addr();
+            // Loopback ::1/128
+            if addr.is_loopback() {
+                return true;
+            }
+            // Unspecified ::/128
+            if addr.is_unspecified() {
+                return true;
+            }
+            // Link-local fe80::/10
+            let segments = addr.segments();
+            if (segments[0] & 0xffc0) == 0xfe80 {
+                return true;
+            }
+        }
+    }
+
+    // Static well-known bogon CIDRs to ensure containment in either direction
+    const BOGON_CIDRS: &[&str] = &[
+        "0.0.0.0/8",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "255.255.255.255/32",
+        "::/128",
+        "::1/128",
+        "fe80::/10",
+    ];
+    for bogon_str in BOGON_CIDRS {
+        if let Ok(bogon_net) = bogon_str.parse::<IpNet>() {
+            if ipnet_overlaps(net, &bogon_net) {
+                return true;
+            }
+        }
+    }
+
+    // Check overlap with allowlisted subnets
+    for allowed in allow_ips {
+        if ipnet_overlaps(net, allowed) {
+            return true;
+        }
+    }
+
+    false
+}
+
 pub struct FeedSyncWorker<B: FirewallBackend> {
     config: ThreatIntelConfig,
     backend: B,
     table_name: String,
+    allow_ips: Vec<IpNet>,
     metrics: Option<Arc<MetricsRegistry>>,
     client: reqwest::Client,
 }
@@ -126,6 +221,7 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
         config: ThreatIntelConfig,
         backend: B,
         table_name: String,
+        allow_ips: Vec<IpNet>,
         metrics: Option<Arc<MetricsRegistry>>,
     ) -> Self {
         let client = reqwest::Client::builder()
@@ -138,9 +234,15 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
             config,
             backend,
             table_name,
+            allow_ips,
             metrics,
             client,
         }
+    }
+
+    pub fn with_allow_ips(mut self, allow_ips: Vec<IpNet>) -> Self {
+        self.allow_ips = allow_ips;
+        self
     }
 
     pub fn cache_path(&self) -> PathBuf {
@@ -159,13 +261,22 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
             cache_path.display()
         );
         let (v4_list, v6_list, ts) = ThreatCache::load_from_cache(&cache_path)?;
+        let v4_list: Vec<IpNet> = v4_list
+            .into_iter()
+            .filter(|net| !is_bogon_or_dangerous_subnet(net, &self.allow_ips))
+            .collect();
+        let v6_list: Vec<IpNet> = v6_list
+            .into_iter()
+            .filter(|net| !is_bogon_or_dangerous_subnet(net, &self.allow_ips))
+            .collect();
         let v4_count = v4_list.len();
         let v6_count = v6_list.len();
 
         if v4_count > 0 || v6_count > 0 {
             self.apply_to_nftables(&v4_list, &v6_list).await?;
             if let Some(ref m) = self.metrics {
-                m.threat_feed_ips_count.store((v4_count + v6_count) as u64, Ordering::Relaxed);
+                m.threat_feed_ips_count
+                    .store((v4_count + v6_count) as u64, Ordering::Relaxed);
             }
             info!(
                 "Threat Intelligence cold boot loaded {} IPv4 and {} IPv6 subnets from cache (cached timestamp: {})",
@@ -187,25 +298,88 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
                 continue;
             }
 
-            info!("Downloading threat intelligence feed '{}' from {}...", feed.name, feed.url);
+            info!(
+                "Downloading threat intelligence feed '{}' from {}...",
+                feed.name, feed.url
+            );
             match self.client.get(&feed.url).send().await {
                 Ok(resp) => {
                     if resp.status().is_success() {
-                        if let Ok(body) = resp.text().await {
-                            let (v4, v6, warns) = FeedParser::parse_feed_content(&body);
-                            info!(
-                                "Feed '{}': Loaded {} IPv4 and {} IPv6 subnets",
-                                feed.name,
-                                v4.len(),
-                                v6.len()
-                            );
-                            if !warns.is_empty() {
-                                warn!("Feed '{}' had {} unparseable lines", feed.name, warns.len());
+                        if let Some(cl) = resp.content_length() {
+                            if cl > MAX_FEED_BODY_BYTES as u64 {
+                                warn!(
+                                    "Feed '{}' Content-Length ({} bytes) exceeds maximum allowed limit of {} bytes; skipping",
+                                    feed.name, cl, MAX_FEED_BODY_BYTES
+                                );
+                                continue;
                             }
-                            total_v4.extend(v4);
-                            total_v6.extend(v6);
-                            successful_downloads += 1;
                         }
+
+                        let mut body_bytes = Vec::new();
+                        let mut total_bytes = 0usize;
+                        let mut exceeded = false;
+                        let mut resp = resp;
+
+                        while let Ok(Some(chunk)) = resp.chunk().await {
+                            total_bytes += chunk.len();
+                            if total_bytes > MAX_FEED_BODY_BYTES {
+                                warn!(
+                                    "Feed '{}' body exceeded maximum allowed limit of {} bytes; aborting download",
+                                    feed.name, MAX_FEED_BODY_BYTES
+                                );
+                                exceeded = true;
+                                break;
+                            }
+                            body_bytes.extend_from_slice(&chunk);
+                        }
+
+                        if exceeded {
+                            continue;
+                        }
+
+                        let body = match String::from_utf8(body_bytes) {
+                            Ok(s) => s,
+                            Err(e) => {
+                                warn!("Feed '{}' returned non-UTF8 data: {}", feed.name, e);
+                                continue;
+                            }
+                        };
+
+                        let (v4, v6, warns) = FeedParser::parse_feed_content(&body);
+                        let v4_initial = v4.len();
+                        let v6_initial = v6.len();
+
+                        // Filter out bogons and allowlisted subnets
+                        let (safe_v4, discarded_v4): (Vec<IpNet>, Vec<IpNet>) = v4
+                            .into_iter()
+                            .partition(|net| !is_bogon_or_dangerous_subnet(net, &self.allow_ips));
+                        let (safe_v6, discarded_v6): (Vec<IpNet>, Vec<IpNet>) = v6
+                            .into_iter()
+                            .partition(|net| !is_bogon_or_dangerous_subnet(net, &self.allow_ips));
+
+                        if !discarded_v4.is_empty() || !discarded_v6.is_empty() {
+                            warn!(
+                                "Feed '{}': discarded {} dangerous/bogon IPv4 and {} IPv6 subnets",
+                                feed.name,
+                                discarded_v4.len(),
+                                discarded_v6.len()
+                            );
+                        }
+
+                        info!(
+                            "Feed '{}': Loaded {} IPv4 and {} IPv6 subnets (filtered from {}/{} entries)",
+                            feed.name,
+                            safe_v4.len(),
+                            safe_v6.len(),
+                            v4_initial,
+                            v6_initial
+                        );
+                        if !warns.is_empty() {
+                            warn!("Feed '{}' had {} unparseable lines", feed.name, warns.len());
+                        }
+                        total_v4.extend(safe_v4);
+                        total_v6.extend(safe_v6);
+                        successful_downloads += 1;
                     } else {
                         warn!(
                             "Feed '{}' returned non-success HTTP status: {}",
@@ -249,14 +423,22 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
             // Persist to local disk cache for instant cold boot on reboot
             let cache_path = self.cache_path();
             if let Err(e) = ThreatCache::save_to_cache(&cache_path, &total_v4, &total_v6) {
-                warn!("Failed to save threat intelligence cache to {}: {}", cache_path.display(), e);
+                warn!(
+                    "Failed to save threat intelligence cache to {}: {}",
+                    cache_path.display(),
+                    e
+                );
             } else {
-                info!("Saved threat intelligence cache to {}", cache_path.display());
+                info!(
+                    "Saved threat intelligence cache to {}",
+                    cache_path.display()
+                );
             }
         }
 
         if let Some(ref m) = self.metrics {
-            m.threat_feed_ips_count.store((v4_count + v6_count) as u64, Ordering::Relaxed);
+            m.threat_feed_ips_count
+                .store((v4_count + v6_count) as u64, Ordering::Relaxed);
         }
 
         info!(
@@ -269,7 +451,10 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
 
     async fn apply_to_nftables(&self, v4_list: &[IpNet], v6_list: &[IpNet]) -> anyhow::Result<()> {
         let mut script = String::with_capacity(16384);
-        script.push_str(&format!("flush set inet {} threat_feed_ipv4\n", self.table_name));
+        script.push_str(&format!(
+            "flush set inet {} threat_feed_ipv4\n",
+            self.table_name
+        ));
 
         if !v4_list.is_empty() {
             // Batch into chunks to avoid excessively long lines
@@ -290,7 +475,10 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
             }
         }
 
-        script.push_str(&format!("flush set inet {} threat_feed_ipv6\n", self.table_name));
+        script.push_str(&format!(
+            "flush set inet {} threat_feed_ipv6\n",
+            self.table_name
+        ));
         if !v6_list.is_empty() {
             for chunk in v6_list.chunks(500) {
                 if let Some((first, rest)) = chunk.split_first() {
@@ -311,12 +499,14 @@ impl<B: FirewallBackend> FeedSyncWorker<B> {
 
         let res = self.backend.apply_ruleset(&script).await?;
         if !res.success {
-            error!("Failed to apply threat intelligence ruleset to nftables:\n{}", res.stderr);
+            error!(
+                "Failed to apply threat intelligence ruleset to nftables:\n{}",
+                res.stderr
+            );
             anyhow::bail!("nftables error applying threat feed: {}", res.stderr);
         }
         Ok(())
     }
-
 
     /// Background runner loop.
     pub async fn run(&self, mut shutdown_rx: watch::Receiver<bool>) {
@@ -369,21 +559,19 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("fwbull_test_threat_cache_{}.cache", unique_id));
+        let path =
+            std::env::temp_dir().join(format!("fwbull_test_threat_cache_{}.cache", unique_id));
 
         let v4: Vec<IpNet> = vec![
             "198.51.100.0/24".parse().unwrap(),
             "203.0.113.0/24".parse().unwrap(),
             "192.0.2.1/32".parse().unwrap(),
         ];
-        let v6: Vec<IpNet> = vec![
-            "2001:db8::/32".parse().unwrap(),
-        ];
+        let v6: Vec<IpNet> = vec!["2001:db8::/32".parse().unwrap()];
 
         ThreatCache::save_to_cache(&path, &v4, &v6).unwrap();
 
-        let (loaded_v4, loaded_v6, ts) =
-            ThreatCache::load_from_cache(&path).unwrap();
+        let (loaded_v4, loaded_v6, ts) = ThreatCache::load_from_cache(&path).unwrap();
 
         assert_eq!(loaded_v4.len(), 3);
         assert_eq!(loaded_v6.len(), 1);
@@ -402,7 +590,92 @@ mod tests {
         let res = ThreatCache::load_from_cache(path);
         assert!(res.is_err());
     }
+
+    #[test]
+    fn test_bogon_and_allowlist_filtering() {
+        let allow_ips = vec![
+            "192.168.1.0/24".parse::<IpNet>().unwrap(),
+            "2001:db8:1::/48".parse::<IpNet>().unwrap(),
+        ];
+
+        // Default routes
+        assert!(is_bogon_or_dangerous_subnet(
+            &"0.0.0.0/0".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"::/0".parse().unwrap(),
+            &allow_ips
+        ));
+
+        // Loopback
+        assert!(is_bogon_or_dangerous_subnet(
+            &"127.0.0.1/32".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"127.0.0.0/8".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"::1/128".parse().unwrap(),
+            &allow_ips
+        ));
+
+        // Link-local
+        assert!(is_bogon_or_dangerous_subnet(
+            &"169.254.1.1/32".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"169.254.0.0/16".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"fe80::1/64".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"fe80::/10".parse().unwrap(),
+            &allow_ips
+        ));
+
+        // Broadcast / unspecified
+        assert!(is_bogon_or_dangerous_subnet(
+            &"255.255.255.255/32".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"::/128".parse().unwrap(),
+            &allow_ips
+        ));
+
+        // Allowlisted overlap
+        assert!(is_bogon_or_dangerous_subnet(
+            &"192.168.1.50/32".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"192.168.0.0/16".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(is_bogon_or_dangerous_subnet(
+            &"2001:db8:1::1/128".parse().unwrap(),
+            &allow_ips
+        ));
+
+        // Legitimate malicious public IPs and CIDRs
+        assert!(!is_bogon_or_dangerous_subnet(
+            &"198.51.100.22/32".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(!is_bogon_or_dangerous_subnet(
+            &"203.0.113.0/24".parse().unwrap(),
+            &allow_ips
+        ));
+        assert!(!is_bogon_or_dangerous_subnet(
+            &"2001:db8:2::/48".parse().unwrap(),
+            &allow_ips
+        ));
+    }
 }
-
-
-

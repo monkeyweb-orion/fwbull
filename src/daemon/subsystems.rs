@@ -85,11 +85,8 @@ pub fn spawn_admin_api(
             "Initializing Admin REST API server on http://{}",
             config.api.bind_addr
         );
-        let admin_server = crate::api::AdminServer::new(
-            config.api.clone(),
-            event_bus.clone(),
-            metrics_registry,
-        );
+        let admin_server =
+            crate::api::AdminServer::new(config.api.clone(), event_bus.clone(), metrics_registry);
         let shutdown_rx = shutdown_tx.subscribe();
         tokio::spawn(async move {
             if let Err(e) = admin_server.run(shutdown_rx).await {
@@ -207,6 +204,7 @@ pub fn spawn_threat_intel<B: FirewallBackend + Clone + 'static>(
             config.threat_intel.clone(),
             backend.clone(),
             table_name.to_string(),
+            config.lists.allow_ips.clone(),
             Some(metrics_registry),
         );
         let shutdown_rx = shutdown_tx.subscribe();
@@ -216,20 +214,13 @@ pub fn spawn_threat_intel<B: FirewallBackend + Clone + 'static>(
     }
 }
 
-pub fn spawn_abuseipdb(
-    config: &FwConfig,
-    event_bus: &EventBus,
-    shutdown_tx: &watch::Sender<bool>,
-) {
+pub fn spawn_abuseipdb(config: &FwConfig, event_bus: &EventBus, shutdown_tx: &watch::Sender<bool>) {
     if config.threat_intel.abuseipdb.enabled && config.threat_intel.abuseipdb.auto_report {
         info!("Initializing AbuseIPDB automatic threat reporter...");
         let abuse_client = Arc::new(crate::threat_intel::AbuseIpDbClient::new(
             config.threat_intel.abuseipdb.api_key.clone(),
         ));
-        let reporter = crate::threat_intel::AbuseIpDbReporter::new(
-            abuse_client,
-            event_bus.clone(),
-        );
+        let reporter = crate::threat_intel::AbuseIpDbReporter::new(abuse_client, event_bus.clone());
         let shutdown_rx = shutdown_tx.subscribe();
         tokio::spawn(async move {
             reporter.run(shutdown_rx).await;
@@ -264,20 +255,20 @@ pub fn spawn_cloudflare<B: FirewallBackend + Clone + 'static>(
 
     if config.cloudflare.origin_protection.enabled {
         info!("Initializing Cloudflare Origin Protection syncer...");
-        let syncer = crate::edge::CloudflareOriginSyncer::new(config.cloudflare.origin_protection.clone());
+        let syncer =
+            crate::edge::CloudflareOriginSyncer::new(config.cloudflare.origin_protection.clone());
         let syncer_backend = backend.clone();
         let syncer_cfg = config.clone();
         let shutdown_rx = shutdown_tx.subscribe();
         tokio::spawn(async move {
-            syncer.run_periodic_sync(syncer_cfg, syncer_backend, shutdown_rx).await;
+            syncer
+                .run_periodic_sync(syncer_cfg, syncer_backend, shutdown_rx)
+                .await;
         });
     }
 }
 
-pub fn spawn_geoip_updater<B: FirewallBackend + Clone + 'static>(
-    config: &FwConfig,
-    backend: &B,
-) {
+pub fn spawn_geoip_updater<B: FirewallBackend + Clone + 'static>(config: &FwConfig, backend: &B) {
     if config.geoip.enabled && config.geoip.auto_update {
         let update_days = config.geoip.update_interval_days.max(1);
         info!(
@@ -287,8 +278,7 @@ pub fn spawn_geoip_updater<B: FirewallBackend + Clone + 'static>(
         let b = backend.clone();
         let cfg = config.clone();
         tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(Duration::from_secs(update_days * 86400));
+            let mut interval = tokio::time::interval(Duration::from_secs(update_days * 86400));
             // First tick fires immediately, so skip it to avoid re-syncing right after boot
             interval.tick().await;
             loop {
@@ -297,7 +287,10 @@ pub fn spawn_geoip_updater<B: FirewallBackend + Clone + 'static>(
                 if countries.is_empty() {
                     continue;
                 }
-                info!("Triggering scheduled GeoIP database update for {:?}...", countries);
+                info!(
+                    "Triggering scheduled GeoIP database update for {:?}...",
+                    countries
+                );
                 let db_dir = cfg.geoip.db_path.clone().unwrap_or_else(|| {
                     let default_dir = PathBuf::from("/var/lib/fwbull/geoip");
                     if default_dir.exists() {
@@ -326,7 +319,10 @@ pub fn spawn_geoip_updater<B: FirewallBackend + Clone + 'static>(
                 if let Ok(count) = db.load_from_dir(&db_dir) {
                     if let Ok(res) = b.reload_geoip_sets(&cfg, &db).await {
                         if res.success {
-                            info!("nftables GeoIP sets successfully reloaded with {} subnets.", count);
+                            info!(
+                                "nftables GeoIP sets successfully reloaded with {} subnets.",
+                                count
+                            );
                         } else {
                             warn!("Failed to reload nftables GeoIP sets: {}", res.stderr);
                         }
@@ -337,17 +333,11 @@ pub fn spawn_geoip_updater<B: FirewallBackend + Clone + 'static>(
     }
 }
 
-pub fn spawn_dirwatch(
-    config: &FwConfig,
-    event_bus: &EventBus,
-    shutdown_tx: &watch::Sender<bool>,
-) {
+pub fn spawn_dirwatch(config: &FwConfig, event_bus: &EventBus, shutdown_tx: &watch::Sender<bool>) {
     if config.dirwatch.enabled && !config.dirwatch.paths.is_empty() {
         info!("Initializing Dirwatch exploit & webshell detector...");
-        let dirwatcher = crate::audit::dirwatch::Dirwatcher::new(
-            config.dirwatch.clone(),
-            event_bus.clone(),
-        );
+        let dirwatcher =
+            crate::audit::dirwatch::Dirwatcher::new(config.dirwatch.clone(), event_bus.clone());
         let shutdown_rx = shutdown_tx.subscribe();
         tokio::spawn(async move {
             if let Err(e) = dirwatcher.run(shutdown_rx).await {
@@ -357,11 +347,7 @@ pub fn spawn_dirwatch(
     }
 }
 
-pub fn spawn_procwatch(
-    config: &FwConfig,
-    event_bus: &EventBus,
-    shutdown_tx: &watch::Sender<bool>,
-) {
+pub fn spawn_procwatch(config: &FwConfig, event_bus: &EventBus, shutdown_tx: &watch::Sender<bool>) {
     if config.process_watchdog.enabled {
         info!("Initializing Process Watchdog monitoring service...");
         let procwatch = crate::audit::procwatch::ProcessWatchdog::new(
@@ -403,9 +389,7 @@ pub fn spawn_messenger(config: &FwConfig, shutdown_tx: &watch::Sender<bool>) {
             "Initializing embedded Messenger HTTP notification service on port {}...",
             config.messenger.port
         );
-        let messenger = crate::service::messenger::MessengerService::new(
-            config.messenger.clone(),
-        );
+        let messenger = crate::service::messenger::MessengerService::new(config.messenger.clone());
         let shutdown_rx = shutdown_tx.subscribe();
         tokio::spawn(async move {
             if let Err(e) = messenger.run(shutdown_rx).await {
@@ -470,11 +454,7 @@ pub fn spawn_portknocking(
     }
 }
 
-pub fn spawn_lfd(
-    config: &FwConfig,
-    table_name: &str,
-    event_bus: &EventBus,
-) {
+pub fn spawn_lfd(config: &FwConfig, table_name: &str, event_bus: &EventBus) {
     if config.lfd.enabled {
         let ignore_list = Arc::new(crate::lfd::ignore::IgnoreList::new(
             &config.lists.ignore_ips,
@@ -508,7 +488,8 @@ pub fn spawn_lfd(
             let table_name_clone = table_name.to_string();
 
             let portscan_enabled = config.portscan.enabled;
-            let portscan_detector = crate::portscan::PortscanDetector::new(&config.portscan.log_prefix);
+            let portscan_detector =
+                crate::portscan::PortscanDetector::new(&config.portscan.log_prefix);
             let mut portscan_tracker = crate::lfd::tracker::FailureTracker::new(
                 config.portscan.max_scans,
                 config.portscan.scan_window(),
@@ -527,7 +508,10 @@ pub fn spawn_lfd(
                     // 1. LFD Auth failures check
                     if let Some(event) = detector.detect(line) {
                         if ignore_list_clone.is_ignored(event.ip) {
-                            info!("LFD Notice: IP {} is in IGNORE list. Skipping ban.", event.ip);
+                            info!(
+                                "LFD Notice: IP {} is in IGNORE list. Skipping ban.",
+                                event.ip
+                            );
                             return;
                         }
 
@@ -538,10 +522,7 @@ pub fn spawn_lfd(
                         let action = tracker.record_failure(event.ip);
                         match action {
                             crate::lfd::tracker::TrackAction::UnderThreshold(c, max) => {
-                                info!(
-                                    "IP {} failed login (attempt {}/{})",
-                                    event.ip, c, max
-                                );
+                                info!("IP {} failed login (attempt {}/{})", event.ip, c, max);
                             }
                             crate::lfd::tracker::TrackAction::BanTriggered(c) => {
                                 let ip_str = event.ip.to_string();
@@ -560,16 +541,31 @@ pub fn spawn_lfd(
                                     };
 
                                     match esc_action {
-                                        crate::lfd::escalation::EscalationAction::PermanentBan(count) => {
+                                        crate::lfd::escalation::EscalationAction::PermanentBan(
+                                            count,
+                                        ) => {
                                             warn!(
                                                  "🚨 LFD PERMANENT BAN: IP {} reached {} temporary bans. Promoting to PERMANENT DENY!",
                                                 event.ip, count
                                             );
-                                            let comment = format!("LFD permanent ban (repeated {} offender)", service);
-                                            let _ = IpSetManager::remove_ip(&b_clone, &t_name, &ip_str, SetKind::TempDeny, None).await;
+                                            let comment = format!(
+                                                "LFD permanent ban (repeated {} offender)",
+                                                service
+                                            );
+                                            let _ = IpSetManager::remove_ip(
+                                                &b_clone,
+                                                &t_name,
+                                                &ip_str,
+                                                SetKind::TempDeny,
+                                                None,
+                                            )
+                                            .await;
                                             if selective_ban && !ports.is_empty() {
                                                 for &p in &ports {
-                                                    let _ = IpSetManager::remove_port_ban(&b_clone, &t_name, event.ip, p, false).await;
+                                                    let _ = IpSetManager::remove_port_ban(
+                                                        &b_clone, &t_name, event.ip, p, false,
+                                                    )
+                                                    .await;
                                                 }
                                             }
                                             let _ = IpSetManager::add_ip(
@@ -580,15 +576,18 @@ pub fn spawn_lfd(
                                                 None,
                                                 Some(&comment),
                                                 d_path.as_deref(),
-                                            ).await;
-                                            bus.publish(crate::events::SecurityEvent::permanent_ban(
-                                                event.ip,
-                                                service,
-                                                count,
-                                                comment,
-                                            ));
+                                            )
+                                            .await;
+                                            bus.publish(
+                                                crate::events::SecurityEvent::permanent_ban(
+                                                    event.ip, service, count, comment,
+                                                ),
+                                            );
                                         }
-                                        crate::lfd::escalation::EscalationAction::TempBan(ban_count, max_bans) => {
+                                        crate::lfd::escalation::EscalationAction::TempBan(
+                                            ban_count,
+                                            max_bans,
+                                        ) => {
                                             warn!(
                                                 "🚨 LFD TRIGGER: IP {} exceeded failure limit ({} attempts, ban {}/{}). Applying temporary ban for {}s!",
                                                 event.ip, c, ban_count, max_bans, temp_ban_secs
@@ -628,15 +627,23 @@ pub fn spawn_lfd(
                                                 )
                                                 .await
                                                 {
-                                                    error!("Failed to apply LFD ban on {}: {}", ip_str, e);
+                                                    error!(
+                                                        "Failed to apply LFD ban on {}: {}",
+                                                        ip_str, e
+                                                    );
                                                 } else {
-                                                    info!("✅ LFD successfully banned {} for {}s", ip_str, temp_ban_secs);
-                                                    bus.publish(crate::events::SecurityEvent::temp_ban(
-                                                        event.ip,
-                                                        service,
-                                                        temp_ban_secs,
-                                                        comment,
-                                                    ));
+                                                    info!(
+                                                        "✅ LFD successfully banned {} for {}s",
+                                                        ip_str, temp_ban_secs
+                                                    );
+                                                    bus.publish(
+                                                        crate::events::SecurityEvent::temp_ban(
+                                                            event.ip,
+                                                            service,
+                                                            temp_ban_secs,
+                                                            comment,
+                                                        ),
+                                                    );
                                                 }
                                             }
                                         }
@@ -664,7 +671,10 @@ pub fn spawn_lfd(
                                     scan_event.src_ip, c, portscan_ban_secs
                                 );
                                 let ip_str = scan_event.src_ip.to_string();
-                                let comment = format!("Portscan detector (touched port {})", scan_event.dst_port);
+                                let comment = format!(
+                                    "Portscan detector (touched port {})",
+                                    scan_event.dst_port
+                                );
                                 let b_clone = b.clone();
                                 let t_name = table_name_clone.clone();
                                 let bus = bus_clone.clone();
@@ -678,7 +688,8 @@ pub fn spawn_lfd(
                                         Some(portscan_ban_secs),
                                         Some(&comment),
                                         None,
-                                    ).await;
+                                    )
+                                    .await;
                                     if res.is_ok() {
                                         bus.publish(crate::events::SecurityEvent::portscan(
                                             scan_event.src_ip,

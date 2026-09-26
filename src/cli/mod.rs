@@ -205,4 +205,3 @@ pub enum ClusterCommands {
     /// Verify rule parity and configuration checksum against cluster peers
     VerifyParity,
 }
-

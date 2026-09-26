@@ -103,7 +103,11 @@ impl MetricsRegistry {
                 if let Some(resident_pages) = statm.split_whitespace().nth(1) {
                     if let Ok(pages) = resident_pages.parse::<u64>() {
                         let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-                        let page_size = if page_size > 0 { page_size as u64 } else { 4096 };
+                        let page_size = if page_size > 0 {
+                            page_size as u64
+                        } else {
+                            4096
+                        };
                         return pages * page_size;
                     }
                 }
@@ -125,39 +129,73 @@ impl MetricsRegistry {
 
         out.push_str("# HELP fwbull_process_resident_memory_bytes Resident set size (RSS) memory in bytes.\n");
         out.push_str("# TYPE fwbull_process_resident_memory_bytes gauge\n");
-        out.push_str(&format!("fwbull_process_resident_memory_bytes {}\n\n", rss_bytes));
+        out.push_str(&format!(
+            "fwbull_process_resident_memory_bytes {}\n\n",
+            rss_bytes
+        ));
 
         // 2. Rules & Sets
         out.push_str("# HELP fwbull_rules_count Total number of active nftables rules compiled.\n");
         out.push_str("# TYPE fwbull_rules_count gauge\n");
-        out.push_str(&format!("fwbull_rules_count {}\n\n", self.rules_count.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_rules_count {}\n\n",
+            self.rules_count.load(Ordering::Relaxed)
+        ));
 
-        out.push_str("# HELP fwbull_allow_ips_total Total number of IPs or subnets in the allow set.\n");
+        out.push_str(
+            "# HELP fwbull_allow_ips_total Total number of IPs or subnets in the allow set.\n",
+        );
         out.push_str("# TYPE fwbull_allow_ips_total gauge\n");
-        out.push_str(&format!("fwbull_allow_ips_total {}\n\n", self.allow_ips_count.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_allow_ips_total {}\n\n",
+            self.allow_ips_count.load(Ordering::Relaxed)
+        ));
 
-        out.push_str("# HELP fwbull_deny_ips_total Total number of IPs or subnets in permanent deny set.\n");
+        out.push_str(
+            "# HELP fwbull_deny_ips_total Total number of IPs or subnets in permanent deny set.\n",
+        );
         out.push_str("# TYPE fwbull_deny_ips_total gauge\n");
-        out.push_str(&format!("fwbull_deny_ips_total {}\n\n", self.deny_ips_count.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_deny_ips_total {}\n\n",
+            self.deny_ips_count.load(Ordering::Relaxed)
+        ));
 
-        out.push_str("# HELP fwbull_temp_deny_ips_active Number of active temporary bans in nftables set.\n");
+        out.push_str(
+            "# HELP fwbull_temp_deny_ips_active Number of active temporary bans in nftables set.\n",
+        );
         out.push_str("# TYPE fwbull_temp_deny_ips_active gauge\n");
-        out.push_str(&format!("fwbull_temp_deny_ips_active {}\n\n", self.temp_deny_ips_count.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_temp_deny_ips_active {}\n\n",
+            self.temp_deny_ips_count.load(Ordering::Relaxed)
+        ));
 
         out.push_str("# HELP fwbull_threat_feed_ips_total Number of active subnets/IPs in threat feed blocklists.\n");
         out.push_str("# TYPE fwbull_threat_feed_ips_total gauge\n");
-        out.push_str(&format!("fwbull_threat_feed_ips_total {}\n\n", self.threat_feed_ips_count.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_threat_feed_ips_total {}\n\n",
+            self.threat_feed_ips_count.load(Ordering::Relaxed)
+        ));
 
         // 3. LFD & Detection Counters
-        out.push_str("# HELP fwbull_lfd_bans_total Total number of temporary bans issued by LFD.\n");
+        out.push_str(
+            "# HELP fwbull_lfd_bans_total Total number of temporary bans issued by LFD.\n",
+        );
         out.push_str("# TYPE fwbull_lfd_bans_total counter\n");
-        out.push_str(&format!("fwbull_lfd_bans_total {}\n\n", self.lfd_bans_total.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_lfd_bans_total {}\n\n",
+            self.lfd_bans_total.load(Ordering::Relaxed)
+        ));
 
         out.push_str("# HELP fwbull_lfd_escalations_total Total number of bans escalated to permanent deny.\n");
         out.push_str("# TYPE fwbull_lfd_escalations_total counter\n");
-        out.push_str(&format!("fwbull_lfd_escalations_total {}\n\n", self.lfd_escalations_total.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_lfd_escalations_total {}\n\n",
+            self.lfd_escalations_total.load(Ordering::Relaxed)
+        ));
 
-        out.push_str("# HELP fwbull_lfd_detections_total Total detections per monitored service/rule.\n");
+        out.push_str(
+            "# HELP fwbull_lfd_detections_total Total detections per monitored service/rule.\n",
+        );
         out.push_str("# TYPE fwbull_lfd_detections_total counter\n");
         {
             let map = self.lfd_service_detections.read().await;
@@ -165,7 +203,10 @@ impl MetricsRegistry {
                 out.push_str("fwbull_lfd_detections_total{service=\"none\"} 0\n");
             } else {
                 for (service, count) in map.iter() {
-                    out.push_str(&format!("fwbull_lfd_detections_total{{service=\"{}\"}} {}\n", service, count));
+                    out.push_str(&format!(
+                        "fwbull_lfd_detections_total{{service=\"{}\"}} {}\n",
+                        service, count
+                    ));
                 }
             }
         }
@@ -174,28 +215,48 @@ impl MetricsRegistry {
         // 4. Portscan & Watchdog
         out.push_str("# HELP fwbull_portscan_events_total Total port scan events detected.\n");
         out.push_str("# TYPE fwbull_portscan_events_total counter\n");
-        out.push_str(&format!("fwbull_portscan_events_total {}\n\n", self.portscan_events_total.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_portscan_events_total {}\n\n",
+            self.portscan_events_total.load(Ordering::Relaxed)
+        ));
 
         out.push_str("# HELP fwbull_process_alerts_total Total process watchdog security alerts triggered.\n");
         out.push_str("# TYPE fwbull_process_alerts_total counter\n");
-        out.push_str(&format!("fwbull_process_alerts_total {}\n\n", self.process_alerts_total.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_process_alerts_total {}\n\n",
+            self.process_alerts_total.load(Ordering::Relaxed)
+        ));
 
         out.push_str("# HELP fwbull_process_killed_total Total malicious processes automatically terminated.\n");
         out.push_str("# TYPE fwbull_process_killed_total counter\n");
-        out.push_str(&format!("fwbull_process_killed_total {}\n\n", self.process_killed_total.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_process_killed_total {}\n\n",
+            self.process_killed_total.load(Ordering::Relaxed)
+        ));
 
         // 5. Cluster Mesh
-        out.push_str("# HELP fwbull_cluster_peers_total Number of configured cluster mesh peers.\n");
+        out.push_str(
+            "# HELP fwbull_cluster_peers_total Number of configured cluster mesh peers.\n",
+        );
         out.push_str("# TYPE fwbull_cluster_peers_total gauge\n");
-        out.push_str(&format!("fwbull_cluster_peers_total {}\n\n", self.cluster_peers_count.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_cluster_peers_total {}\n\n",
+            self.cluster_peers_count.load(Ordering::Relaxed)
+        ));
 
         out.push_str("# HELP fwbull_cluster_packets_rx_total Total cluster synchronization packets received.\n");
         out.push_str("# TYPE fwbull_cluster_packets_rx_total counter\n");
-        out.push_str(&format!("fwbull_cluster_packets_rx_total {}\n\n", self.cluster_packets_rx_total.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_cluster_packets_rx_total {}\n\n",
+            self.cluster_packets_rx_total.load(Ordering::Relaxed)
+        ));
 
         out.push_str("# HELP fwbull_cluster_packets_tx_total Total cluster synchronization packets transmitted.\n");
         out.push_str("# TYPE fwbull_cluster_packets_tx_total counter\n");
-        out.push_str(&format!("fwbull_cluster_packets_tx_total {}\n", self.cluster_packets_tx_total.load(Ordering::Relaxed)));
+        out.push_str(&format!(
+            "fwbull_cluster_packets_tx_total {}\n",
+            self.cluster_packets_tx_total.load(Ordering::Relaxed)
+        ));
 
         out
     }

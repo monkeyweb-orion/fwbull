@@ -24,13 +24,19 @@ pub async fn handle_cluster_command<B: FirewallBackend + Clone>(
             match backend.table_exists("inet", table_name).await {
                 Ok(true) => {
                     if !*quiet {
-                        println!("HEALTHCHECK OK: table inet {} is active and responding", table_name);
+                        println!(
+                            "HEALTHCHECK OK: table inet {} is active and responding",
+                            table_name
+                        );
                     }
                     std::process::exit(0);
                 }
                 Ok(false) => {
                     if !*quiet {
-                        eprintln!("HEALTHCHECK FAILED: table inet {} does not exist", table_name);
+                        eprintln!(
+                            "HEALTHCHECK FAILED: table inet {} does not exist",
+                            table_name
+                        );
                     }
                     std::process::exit(1);
                 }
@@ -44,10 +50,16 @@ pub async fn handle_cluster_command<B: FirewallBackend + Clone>(
         }
         ClusterCommands::Notify { state } => {
             let state_norm = state.to_lowercase();
-            info!("Cluster HA state transition triggered: state={}", state_norm);
+            info!(
+                "Cluster HA state transition triggered: state={}",
+                state_norm
+            );
             match state_norm.as_str() {
                 "master" => {
-                    info!("Assuming MASTER role for cluster node '{}'", config.cluster.node_id);
+                    info!(
+                        "Assuming MASTER role for cluster node '{}'",
+                        config.cluster.node_id
+                    );
                     println!("Node '{}' transitioning to MASTER", config.cluster.node_id);
                     // Run conntrackd commit if conntrackd is installed
                     let output = tokio::process::Command::new("conntrackd")
@@ -73,9 +85,15 @@ pub async fn handle_cluster_command<B: FirewallBackend + Clone>(
                             info!("Table inet {} is active and verified", table_name);
                         }
                         Ok(false) => {
-                            warn!("Table inet {} not active yet, attempting to start firewall...", table_name);
+                            warn!(
+                                "Table inet {} not active yet, attempting to start firewall...",
+                                table_name
+                            );
                             if let Err(e) = start_firewall(backend, config).await {
-                                warn!("Unable to apply firewall rules during notify transition: {}", e);
+                                warn!(
+                                    "Unable to apply firewall rules during notify transition: {}",
+                                    e
+                                );
                             }
                         }
                         Err(e) => {
@@ -85,16 +103,31 @@ pub async fn handle_cluster_command<B: FirewallBackend + Clone>(
                     println!("✅ Node '{}' is active MASTER", config.cluster.node_id);
                 }
                 "backup" => {
-                    info!("Assuming BACKUP role for cluster node '{}'", config.cluster.node_id);
-                    println!("Node '{}' transitioning to BACKUP (standby listener)", config.cluster.node_id);
+                    info!(
+                        "Assuming BACKUP role for cluster node '{}'",
+                        config.cluster.node_id
+                    );
+                    println!(
+                        "Node '{}' transitioning to BACKUP (standby listener)",
+                        config.cluster.node_id
+                    );
                     println!("✅ Node '{}' is in BACKUP state", config.cluster.node_id);
                 }
                 "fault" => {
-                    warn!("Assuming FAULT role for cluster node '{}'", config.cluster.node_id);
-                    println!("⚠️ Node '{}' transitioned to FAULT state", config.cluster.node_id);
+                    warn!(
+                        "Assuming FAULT role for cluster node '{}'",
+                        config.cluster.node_id
+                    );
+                    println!(
+                        "⚠️ Node '{}' transitioned to FAULT state",
+                        config.cluster.node_id
+                    );
                 }
                 other => {
-                    eprintln!("Unknown cluster state: '{}'. Expected 'master', 'backup', or 'fault'.", other);
+                    eprintln!(
+                        "Unknown cluster state: '{}'. Expected 'master', 'backup', or 'fault'.",
+                        other
+                    );
                     std::process::exit(1);
                 }
             }

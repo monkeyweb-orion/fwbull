@@ -10,8 +10,14 @@ use crate::firewall::ruleset::RulesetBuilder;
 use std::path::PathBuf;
 use tracing::{error, info, warn};
 
-pub async fn start_firewall<B: FirewallBackend + Clone>(backend: &B, config: &FwConfig) -> anyhow::Result<()> {
-    info!("Compiling and applying ruleset for table inet {}...", config.network.table_name);
+pub async fn start_firewall<B: FirewallBackend + Clone>(
+    backend: &B,
+    config: &FwConfig,
+) -> anyhow::Result<()> {
+    info!(
+        "Compiling and applying ruleset for table inet {}...",
+        config.network.table_name
+    );
 
     let geoip_db = if config.geoip.enabled {
         let mut db = crate::firewall::geoip::GeoIpDatabase::new();
@@ -57,14 +63,20 @@ pub async fn start_firewall<B: FirewallBackend + Clone>(backend: &B, config: &Fw
                     .map(|r| r.cidrs_v4_count + r.cidrs_v6_count)
                     .sum();
                 if synced_count > 0 {
-                    info!("Successfully auto-provisioned {} GeoIP CIDR networks into {:?}", synced_count, db_dir);
+                    info!(
+                        "Successfully auto-provisioned {} GeoIP CIDR networks into {:?}",
+                        synced_count, db_dir
+                    );
                     let _ = db.load_from_dir(&db_dir);
                 } else {
                     warn!("Auto-provisioning GeoIP databases failed or retrieved 0 subnets. Continuing firewall startup.");
                 }
             }
         } else {
-            info!("Loaded {} GeoIP CIDR networks from {:?}", loaded_count, db_dir);
+            info!(
+                "Loaded {} GeoIP CIDR networks from {:?}",
+                loaded_count, db_dir
+            );
         }
 
         Some(db)
@@ -88,6 +100,7 @@ pub async fn start_firewall<B: FirewallBackend + Clone>(backend: &B, config: &Fw
             config.threat_intel.clone(),
             backend.clone(),
             config.network.table_name.clone(),
+            config.lists.allow_ips.clone(),
             None,
         );
 
@@ -117,7 +130,10 @@ pub async fn start_firewall<B: FirewallBackend + Clone>(backend: &B, config: &Fw
     Ok(())
 }
 
-pub async fn stop_firewall<B: FirewallBackend>(backend: &B, table_name: &str) -> anyhow::Result<()> {
+pub async fn stop_firewall<B: FirewallBackend>(
+    backend: &B,
+    table_name: &str,
+) -> anyhow::Result<()> {
     info!("Flushing and removing table inet {}...", table_name);
     let res = backend.delete_table("inet", table_name).await?;
     if res.success || res.stderr.contains("No such file or directory") {
@@ -128,7 +144,10 @@ pub async fn stop_firewall<B: FirewallBackend>(backend: &B, table_name: &str) ->
     Ok(())
 }
 
-pub async fn restart_firewall<B: FirewallBackend + Clone>(backend: &B, config: &FwConfig) -> anyhow::Result<()> {
+pub async fn restart_firewall<B: FirewallBackend + Clone>(
+    backend: &B,
+    config: &FwConfig,
+) -> anyhow::Result<()> {
     stop_firewall(backend, &config.network.table_name).await?;
     start_firewall(backend, config).await
 }

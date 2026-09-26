@@ -5,8 +5,8 @@
  */
 
 pub mod backend;
-pub mod ruleset;
-pub mod ipset;
 pub mod geoip;
+pub mod ipset;
+pub mod ruleset;
 
 pub use geoip::{CountryZoneMetadata, GeoIpDatabase, GeoIpSyncer, SyncResult};

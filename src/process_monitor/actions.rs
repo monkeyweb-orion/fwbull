@@ -39,23 +39,28 @@ impl ProcessActionHandler {
         let mut killed = false;
 
         if should_kill {
-            #[cfg(unix)]
-            {
-                let res = unsafe { libc::kill(anomaly.pid as libc::pid_t, libc::SIGKILL) };
-                if res == 0 {
-                    info!(
-                        pid = anomaly.pid,
-                        exe = %anomaly.exe_path,
-                        "🔪 [ProcessMonitor] Process terminated via SIGKILL successfully"
-                    );
-                    killed = true;
-                } else {
-                    let err = std::io::Error::last_os_error();
-                    error!(
-                        pid = anomaly.pid,
-                        error = %err,
-                        "Failed to terminate anomalous process via SIGKILL"
-                    );
+            if anomaly.pid <= 1 {
+                error!(
+                    pid = anomaly.pid,
+                    "Refusing to kill reserved PID {} (safety guard)", anomaly.pid
+                );
+            } else {
+                match crate::audit::procwatch::kill_process_safe(anomaly.pid, anomaly.starttime) {
+                    Ok(()) => {
+                        info!(
+                            pid = anomaly.pid,
+                            exe = %anomaly.exe_path,
+                            "🔪 [ProcessMonitor] Process terminated via SIGKILL successfully"
+                        );
+                        killed = true;
+                    }
+                    Err(err) => {
+                        error!(
+                            pid = anomaly.pid,
+                            error = %err,
+                            "Failed to terminate anomalous process via SIGKILL"
+                        );
+                    }
                 }
             }
         }
@@ -105,6 +110,7 @@ mod tests {
             uid: 65534,
             reason: "Binary executed from forbidden directory '/tmp'".to_string(),
             is_deleted: false,
+            starttime: None,
         };
 
         let killed = handler.handle_anomaly(&anomaly, &config);
@@ -112,7 +118,14 @@ mod tests {
 
         // EventBus receives ProcessAlert
         let event = rx.try_recv().expect("should receive event");
-        if let SecurityEvent::ProcessAlert { pid, name, killed, reason, .. } = event {
+        if let SecurityEvent::ProcessAlert {
+            pid,
+            name,
+            killed,
+            reason,
+            ..
+        } = event
+        {
             assert_eq!(pid, 99999);
             assert_eq!(name, "malware");
             assert!(!killed);
@@ -121,5 +134,81 @@ mod tests {
             panic!("Expected ProcessAlert event");
         }
     }
-}
 
+    #[test]
+    fn test_refuse_kill_reserved_pid_0() {
+        let handler = ProcessActionHandler::new(None);
+        let config = ProcessMonitorConfig {
+            enabled: true,
+            action: "kill".to_string(),
+            ..Default::default()
+        };
+        let anomaly = ProcessAnomaly {
+            pid: 0,
+            name: "kernel_or_group".to_string(),
+            exe_path: "/proc/0".to_string(),
+            cmdline: String::new(),
+            username: "root".to_string(),
+            uid: 0,
+            reason: "Anomalous PID 0".to_string(),
+            is_deleted: false,
+            starttime: None,
+        };
+
+        let killed = handler.handle_anomaly(&anomaly, &config);
+        assert!(!killed, "PID 0 must NEVER be killed");
+    }
+
+    #[test]
+    fn test_refuse_kill_reserved_pid_1() {
+        let handler = ProcessActionHandler::new(None);
+        let config = ProcessMonitorConfig {
+            enabled: true,
+            action: "kill".to_string(),
+            ..Default::default()
+        };
+        let anomaly = ProcessAnomaly {
+            pid: 1,
+            name: "init".to_string(),
+            exe_path: "/sbin/init".to_string(),
+            cmdline: "/sbin/init".to_string(),
+            username: "root".to_string(),
+            uid: 0,
+            reason: "Anomalous init".to_string(),
+            is_deleted: false,
+            starttime: None,
+        };
+
+        let killed = handler.handle_anomaly(&anomaly, &config);
+        assert!(!killed, "PID 1 must NEVER be killed");
+    }
+
+    #[test]
+    fn test_refuse_kill_recycled_pid() {
+        let handler = ProcessActionHandler::new(None);
+        let config = ProcessMonitorConfig {
+            enabled: true,
+            action: "kill".to_string(),
+            ..Default::default()
+        };
+        // Use current process ID with an impossible starttime
+        let current_pid = std::process::id();
+        let anomaly = ProcessAnomaly {
+            pid: current_pid,
+            name: "test_runner".to_string(),
+            exe_path: "/target/debug/test".to_string(),
+            cmdline: "test".to_string(),
+            username: "user".to_string(),
+            uid: 1000,
+            reason: "Mock anomaly".to_string(),
+            is_deleted: false,
+            starttime: Some(999_999_999_999), // Impossible starttime
+        };
+
+        let killed = handler.handle_anomaly(&anomaly, &config);
+        assert!(
+            !killed,
+            "Process with changed/mismatched starttime must not be killed"
+        );
+    }
+}

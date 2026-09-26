@@ -24,7 +24,10 @@ impl PortscanDetector {
     pub fn new(prefix: &str) -> Self {
         // Kernel log typical format:
         // "fwbull-scan: IN=eth0 OUT= MAC=... SRC=192.0.2.45 DST=192.168.1.10 ... PROTO=TCP SPT=54321 DPT=3389 ..."
-        let pattern = format!(r#"{}.*SRC=(?P<src>\S+).*PROTO=(?P<proto>\S+).*DPT=(?P<dpt>\d+)"#, regex::escape(prefix));
+        let pattern = format!(
+            r#"{}.*SRC=(?P<src>\S+).*PROTO=(?P<proto>\S+).*DPT=(?P<dpt>\d+)"#,
+            regex::escape(prefix)
+        );
         let regex = Regex::new(&pattern).expect("Valid portscan regex");
 
         Self {
@@ -44,7 +47,8 @@ impl PortscanDetector {
             let dpt_str = caps.name("dpt")?.as_str();
             let proto_str = caps.name("proto")?.as_str();
 
-            if let (Ok(src_ip), Ok(dst_port)) = (IpAddr::from_str(src_str), dpt_str.parse::<u16>()) {
+            if let (Ok(src_ip), Ok(dst_port)) = (IpAddr::from_str(src_str), dpt_str.parse::<u16>())
+            {
                 let proto = if proto_str.eq_ignore_ascii_case("TCP") {
                     "TCP"
                 } else {

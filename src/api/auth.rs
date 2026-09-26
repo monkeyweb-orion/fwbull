@@ -4,6 +4,18 @@
  * Assisted by: Gemini AI
  */
 
+/// Compares two byte slices in constant time to prevent timing attacks.
+pub fn constant_time_compare(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut res = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        res |= x ^ y;
+    }
+    res == 0
+}
+
 #[derive(Debug, Clone)]
 pub struct AuthValidator {
     expected_token: String,
@@ -27,8 +39,11 @@ impl AuthValidator {
         match auth_header {
             Some(header) => {
                 let trimmed = header.trim();
-                if let Some(token) = trimmed.strip_prefix("Bearer ") {
-                    token.trim() == self.expected_token
+                if let Some(token) = trimmed
+                    .strip_prefix("Bearer ")
+                    .or_else(|| trimmed.strip_prefix("bearer "))
+                {
+                    constant_time_compare(token.trim().as_bytes(), self.expected_token.as_bytes())
                 } else {
                     false
                 }
@@ -43,9 +58,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_constant_time_compare() {
+        assert!(constant_time_compare(b"secret", b"secret"));
+        assert!(!constant_time_compare(b"secret", b"secre1"));
+        assert!(!constant_time_compare(b"secret", b"secret_longer"));
+        assert!(!constant_time_compare(b"secret_longer", b"secret"));
+        assert!(constant_time_compare(b"", b""));
+    }
+
+    #[test]
     fn test_auth_validator() {
         let auth = AuthValidator::new("secret123".to_string());
         assert!(auth.validate(Some("Bearer secret123")));
+        assert!(auth.validate(Some("bearer secret123")));
         assert!(!auth.validate(Some("Bearer wrong")));
         assert!(!auth.validate(Some("secret123")));
         assert!(!auth.validate(None));

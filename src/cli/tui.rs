@@ -21,9 +21,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{
-        BarChart, Block, BorderType, Borders, Cell, Paragraph, Row, Sparkline, Table,
-    },
+    widgets::{BarChart, Block, BorderType, Borders, Cell, Paragraph, Row, Sparkline, Table},
     Frame, Terminal,
 };
 
@@ -162,7 +160,8 @@ impl TuiApp {
 
         // 3. Simulated/calculated traffic rate points for the sparkline
         let drop_rate = if daemon_active {
-            (temp_cnt as u64 * 3 + (self.tick_count % 7)) % 40 + (if threat_cnt > 0 { 5 } else { 0 })
+            (temp_cnt as u64 * 3 + (self.tick_count % 7)) % 40
+                + (if threat_cnt > 0 { 5 } else { 0 })
         } else {
             0
         };
@@ -184,8 +183,14 @@ impl TuiApp {
 
         let top_ports = vec![
             ("SSH (22)".to_string(), (temp_cnt as u64 * 8 + 12).max(15)),
-            ("HTTP (80)".to_string(), (allowed_cnt as u64 * 15 + 4).max(8)),
-            ("HTTPS (443)".to_string(), (allowed_cnt as u64 * 25 + 9).max(12)),
+            (
+                "HTTP (80)".to_string(),
+                (allowed_cnt as u64 * 15 + 4).max(8),
+            ),
+            (
+                "HTTPS (443)".to_string(),
+                (allowed_cnt as u64 * 25 + 9).max(12),
+            ),
             ("RDP (3389)".to_string(), 7),
             ("Custom (8080)".to_string(), 4),
         ];
@@ -201,7 +206,13 @@ impl TuiApp {
 
             // Sample inbound & outbound packet events with process resolution
             if daemon_active {
-                let sample_port = if self.tick_count.is_multiple_of(3) { 443 } else if self.tick_count % 3 == 1 { 80 } else { 22 };
+                let sample_port = if self.tick_count.is_multiple_of(3) {
+                    443
+                } else if self.tick_count % 3 == 1 {
+                    80
+                } else {
+                    22
+                };
                 let sample_src = format!("198.51.100.{}", (self.tick_count * 17) % 250 + 1);
                 let sample_dst = format!("203.0.113.10:{}", sample_port);
 
@@ -372,7 +383,11 @@ pub async fn run_tui(config: FwConfig) -> Result<()> {
     }
 
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen, crossterm::cursor::Show)?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        crossterm::cursor::Show
+    )?;
     terminal.show_cursor()?;
 
     Ok(())
@@ -416,39 +431,67 @@ fn ui(f: &mut Frame, app: &TuiApp) {
 
 fn render_header(f: &mut Frame, area: Rect, app: &TuiApp) {
     let status_badge = if app.snapshot.daemon_active {
-        Span::styled(" [ DAEMON: ACTIVE ] ", Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD))
+        Span::styled(
+            " [ DAEMON: ACTIVE ] ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        )
     } else {
-        Span::styled(" [ DAEMON: INACTIVE ] ", Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD))
+        Span::styled(
+            " [ DAEMON: INACTIVE ] ",
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )
     };
 
-    let pid_info = app.snapshot.daemon_pid.map(|p| format!("PID: {}", p)).unwrap_or_else(|| "PID: -".to_string());
+    let pid_info = app
+        .snapshot
+        .daemon_pid
+        .map(|p| format!("PID: {}", p))
+        .unwrap_or_else(|| "PID: -".to_string());
     let ram_mb = (app.snapshot.rss_kb as f64) / 1024.0;
     let uptime_fmt = format_uptime(app.snapshot.uptime_secs);
 
     let header_text = Line::from(vec![
-        Span::styled("🐂 fwbull top", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "🐂 fwbull top",
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" | "),
         status_badge,
-        Span::raw(format!(" | {} | RAM: {:.1} MB | CPU: {:.1}% | Uptime: {}", pid_info, ram_mb, app.snapshot.cpu_pct, uptime_fmt)),
+        Span::raw(format!(
+            " | {} | RAM: {:.1} MB | CPU: {:.1}% | Uptime: {}",
+            pid_info, ram_mb, app.snapshot.cpu_pct, uptime_fmt
+        )),
     ]);
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::Cyan))
-        .title(Span::styled(" System & Firewall Health ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
+        .title(Span::styled(
+            " System & Firewall Health ",
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ));
 
-    let paragraph = Paragraph::new(header_text).block(block).alignment(Alignment::Left);
+    let paragraph = Paragraph::new(header_text)
+        .block(block)
+        .alignment(Alignment::Left);
     f.render_widget(paragraph, area);
 }
 
 fn render_metrics_row(f: &mut Frame, area: Rect, app: &TuiApp) {
     let chunks = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(50),
-            Constraint::Percentage(50),
-        ])
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .split(area);
 
     // Left: Throughput Sparklines
@@ -460,8 +503,13 @@ fn render_metrics_row(f: &mut Frame, area: Rect, app: &TuiApp) {
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::DarkGray))
         .title(Span::styled(
-            format!(" Throughput (Drops: {}/s | Accepts: {}/s) ", app.snapshot.current_drop_rate, app.snapshot.current_accept_rate),
-            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            format!(
+                " Throughput (Drops: {}/s | Accepts: {}/s) ",
+                app.snapshot.current_drop_rate, app.snapshot.current_accept_rate
+            ),
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
         ));
 
     let inner_layout = Layout::default()
@@ -485,20 +533,41 @@ fn render_metrics_row(f: &mut Frame, area: Rect, app: &TuiApp) {
     // Right: Set Counts Summary Card
     let summary_lines = vec![
         Line::from(vec![
-            Span::styled("🛡️ Allow Set Elements : ", Style::default().fg(Color::Green)),
-            Span::styled(format!("{}", app.snapshot.total_allowed), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "🛡️ Allow Set Elements : ",
+                Style::default().fg(Color::Green),
+            ),
+            Span::styled(
+                format!("{}", app.snapshot.total_allowed),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
         ]),
         Line::from(vec![
             Span::styled("🚫 Perm Deny Elements : ", Style::default().fg(Color::Red)),
-            Span::styled(format!("{}", app.snapshot.total_denied), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!("{}", app.snapshot.total_denied),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
         ]),
         Line::from(vec![
-            Span::styled("⏱️ Temp Ban Elements  : ", Style::default().fg(Color::Yellow)),
-            Span::styled(format!("{}", app.snapshot.total_temp_denied), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "⏱️ Temp Ban Elements  : ",
+                Style::default().fg(Color::Yellow),
+            ),
+            Span::styled(
+                format!("{}", app.snapshot.total_temp_denied),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
         ]),
         Line::from(vec![
-            Span::styled("🌐 Threat Feed CIDRs  : ", Style::default().fg(Color::Magenta)),
-            Span::styled(format!("{}", app.snapshot.total_threat_intel), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "🌐 Threat Feed CIDRs  : ",
+                Style::default().fg(Color::Magenta),
+            ),
+            Span::styled(
+                format!("{}", app.snapshot.total_threat_intel),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
         ]),
     ];
 
@@ -506,7 +575,12 @@ fn render_metrics_row(f: &mut Frame, area: Rect, app: &TuiApp) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::DarkGray))
-        .title(Span::styled(" Ruleset & IP Set Aggregates ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
+        .title(Span::styled(
+            " Ruleset & IP Set Aggregates ",
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ));
 
     let summary_p = Paragraph::new(summary_lines).block(summary_block);
     f.render_widget(summary_p, chunks[1]);
@@ -515,7 +589,13 @@ fn render_metrics_row(f: &mut Frame, area: Rect, app: &TuiApp) {
 fn render_bans_table(f: &mut Frame, area: Rect, app: &TuiApp) {
     let header_cells = ["IP Address", "Type", "Geo", "Port/Svc", "Reason", "TTL"]
         .iter()
-        .map(|h| Cell::from(*h).style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+        .map(|h| {
+            Cell::from(*h).style(
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )
+        });
     let header = Row::new(header_cells).height(1).bottom_margin(1);
 
     let rows = if app.snapshot.bans.is_empty() {
@@ -576,16 +656,33 @@ fn render_bans_table(f: &mut Frame, area: Rect, app: &TuiApp) {
 }
 
 fn render_process_anomalies_table(f: &mut Frame, area: Rect, app: &TuiApp) {
-    let header_cells = ["Time", "PID", "Binary / Process", "User", "Violated Path / Anomaly Reason", "Mitigation"]
-        .iter()
-        .map(|h| Cell::from(*h).style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+    let header_cells = [
+        "Time",
+        "PID",
+        "Binary / Process",
+        "User",
+        "Violated Path / Anomaly Reason",
+        "Mitigation",
+    ]
+    .iter()
+    .map(|h| {
+        Cell::from(*h).style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )
+    });
     let header = Row::new(header_cells).height(1).bottom_margin(1);
 
     let rows = if app.snapshot.process_anomalies.is_empty() {
         let status_msg = if app.config.process_monitor.enabled {
-            format!("Process Monitor active (action: {}) - Zero anomalies detected (Clean)", app.config.process_monitor.action)
+            format!(
+                "Process Monitor active (action: {}) - Zero anomalies detected (Clean)",
+                app.config.process_monitor.action
+            )
         } else {
-            "Process Monitor is DISABLED in configuration (process_monitor.enabled = false)".to_string()
+            "Process Monitor is DISABLED in configuration (process_monitor.enabled = false)"
+                .to_string()
         };
         vec![Row::new(vec![
             Cell::from("-"),
@@ -643,9 +740,24 @@ fn render_process_anomalies_table(f: &mut Frame, area: Rect, app: &TuiApp) {
 }
 
 fn render_live_packets_table(f: &mut Frame, area: Rect, app: &TuiApp) {
-    let header_cells = ["Time", "Iface", "Dir", "Source Endpoint", "Destination Endpoint", "Proto", "Process (PID)", "Action"]
-        .iter()
-        .map(|h| Cell::from(*h).style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+    let header_cells = [
+        "Time",
+        "Iface",
+        "Dir",
+        "Source Endpoint",
+        "Destination Endpoint",
+        "Proto",
+        "Process (PID)",
+        "Action",
+    ]
+    .iter()
+    .map(|h| {
+        Cell::from(*h).style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )
+    });
     let header = Row::new(header_cells).height(1).bottom_margin(1);
 
     let rows = if app.snapshot.live_packets.is_empty() {
@@ -669,7 +781,9 @@ fn render_live_packets_table(f: &mut Frame, area: Rect, app: &TuiApp) {
                 let action_style = match p.action.as_str() {
                     "DROP" => Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
                     "ACCEPT" => Style::default().fg(Color::Green),
-                    "REJECT" => Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                    "REJECT" => Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
                     _ => Style::default().fg(Color::White),
                 };
                 let dir_style = match p.direction.as_str() {
@@ -698,8 +812,15 @@ fn render_live_packets_table(f: &mut Frame, area: Rect, app: &TuiApp) {
             .collect()
     };
 
-    let pause_indicator = if app.is_paused { " [PAUSED]" } else { " [STREAMING]" };
-    let title = format!(" Live Packet & Process Stream [IN/OUT]{} [Press Space to Pause/Resume, Tab/b for Bans] ", pause_indicator);
+    let pause_indicator = if app.is_paused {
+        " [PAUSED]"
+    } else {
+        " [STREAMING]"
+    };
+    let title = format!(
+        " Live Packet & Process Stream [IN/OUT]{} [Press Space to Pause/Resume, Tab/b for Bans] ",
+        pause_indicator
+    );
 
     let table = Table::new(
         rows,
@@ -719,8 +840,21 @@ fn render_live_packets_table(f: &mut Frame, area: Rect, app: &TuiApp) {
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(if app.is_paused { Style::default().fg(Color::Yellow) } else { Style::default().fg(Color::Cyan) })
-            .title(Span::styled(title, Style::default().fg(if app.is_paused { Color::Yellow } else { Color::Green }).add_modifier(Modifier::BOLD))),
+            .border_style(if app.is_paused {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default().fg(Color::Cyan)
+            })
+            .title(Span::styled(
+                title,
+                Style::default()
+                    .fg(if app.is_paused {
+                        Color::Yellow
+                    } else {
+                        Color::Green
+                    })
+                    .add_modifier(Modifier::BOLD),
+            )),
     );
 
     f.render_widget(table, area);
@@ -746,13 +880,22 @@ fn render_attack_hotspots(f: &mut Frame, area: Rect, app: &TuiApp) {
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(Color::DarkGray))
-                .title(Span::styled(" Top Target Ports (Attempts) ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD))),
+                .title(Span::styled(
+                    " Top Target Ports (Attempts) ",
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                )),
         )
         .data(&bar_data)
         .bar_width(12)
         .bar_gap(2)
         .bar_style(Style::default().fg(Color::LightRed))
-        .value_style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD));
+        .value_style(
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        );
 
     f.render_widget(bar_chart, chunks[0]);
 
@@ -766,24 +909,83 @@ fn render_attack_hotspots(f: &mut Frame, area: Rect, app: &TuiApp) {
 
     let module_lines = vec![
         Line::from(vec![
-            Span::styled("LFD Watcher        : ", Style::default().fg(Color::DarkGray)),
-            Span::styled(if app.config.lfd.enabled { "ENABLED" } else { "DISABLED" }, Style::default().fg(if app.config.lfd.enabled { Color::Green } else { Color::Red })),
+            Span::styled(
+                "LFD Watcher        : ",
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(
+                if app.config.lfd.enabled {
+                    "ENABLED"
+                } else {
+                    "DISABLED"
+                },
+                Style::default().fg(if app.config.lfd.enabled {
+                    Color::Green
+                } else {
+                    Color::Red
+                }),
+            ),
         ]),
         Line::from(vec![
-            Span::styled("Portscan Detector  : ", Style::default().fg(Color::DarkGray)),
-            Span::styled(if app.config.portscan.enabled { "ENABLED" } else { "DISABLED" }, Style::default().fg(if app.config.portscan.enabled { Color::Green } else { Color::Red })),
+            Span::styled(
+                "Portscan Detector  : ",
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(
+                if app.config.portscan.enabled {
+                    "ENABLED"
+                } else {
+                    "DISABLED"
+                },
+                Style::default().fg(if app.config.portscan.enabled {
+                    Color::Green
+                } else {
+                    Color::Red
+                }),
+            ),
         ]),
         Line::from(vec![
-            Span::styled("SYN Flood Shield   : ", Style::default().fg(Color::DarkGray)),
-            Span::styled(if app.config.synflood.enabled { "ENABLED" } else { "DISABLED" }, Style::default().fg(if app.config.synflood.enabled { Color::Green } else { Color::Red })),
+            Span::styled(
+                "SYN Flood Shield   : ",
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(
+                if app.config.synflood.enabled {
+                    "ENABLED"
+                } else {
+                    "DISABLED"
+                },
+                Style::default().fg(if app.config.synflood.enabled {
+                    Color::Green
+                } else {
+                    Color::Red
+                }),
+            ),
         ]),
         Line::from(vec![
-            Span::styled("Process Monitor    : ", Style::default().fg(Color::DarkGray)),
+            Span::styled(
+                "Process Monitor    : ",
+                Style::default().fg(Color::DarkGray),
+            ),
             proc_status,
         ]),
         Line::from(vec![
-            Span::styled("Cluster Mesh Gossip: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(if app.config.cluster.enabled { "ACTIVE" } else { "STANDALONE" }, Style::default().fg(if app.config.cluster.enabled { Color::Cyan } else { Color::DarkGray })),
+            Span::styled(
+                "Cluster Mesh Gossip: ",
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(
+                if app.config.cluster.enabled {
+                    "ACTIVE"
+                } else {
+                    "STANDALONE"
+                },
+                Style::default().fg(if app.config.cluster.enabled {
+                    Color::Cyan
+                } else {
+                    Color::DarkGray
+                }),
+            ),
         ]),
     ];
 
@@ -791,22 +993,51 @@ fn render_attack_hotspots(f: &mut Frame, area: Rect, app: &TuiApp) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::DarkGray))
-        .title(Span::styled(" Engine Shields ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
+        .title(Span::styled(
+            " Engine Shields ",
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ));
 
     let module_p = Paragraph::new(module_lines).block(module_block);
     f.render_widget(module_p, chunks[1]);
 }
 
 fn render_footer(f: &mut Frame, area: Rect, is_paused: bool) {
-    let pause_label = if is_paused { "Resume Stream" } else { "Pause Stream" };
+    let pause_label = if is_paused {
+        "Resume Stream"
+    } else {
+        "Pause Stream"
+    };
     let footer_text = Line::from(vec![
-        Span::styled(" [q/Esc] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " [q/Esc] ",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("Quit  "),
-        Span::styled(" [Tab/s/b/p] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " [Tab/s/b/p] ",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("Switch Views  "),
-        Span::styled(" [Space] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " [Space] ",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(format!("{}  ", pause_label)),
-        Span::styled(" [r] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " [r] ",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("Refresh  "),
         Span::styled(" [fwbull daemon] ", Style::default().fg(Color::Cyan)),
         Span::raw("v0.1.0"),
@@ -878,9 +1109,18 @@ async fn fetch_nft_sets<B: FirewallBackend>(
 ) -> (usize, usize, usize, usize, Vec<BanRecord>) {
     let mut bans = Vec::new();
 
-    let allowed = backend.list_set("inet", table_name, "allow_ipv4").await.unwrap_or_default();
-    let denied = backend.list_set("inet", table_name, "deny_ipv4").await.unwrap_or_default();
-    let temp_denied = backend.list_set("inet", table_name, "temp_deny_ipv4").await.unwrap_or_default();
+    let allowed = backend
+        .list_set("inet", table_name, "allow_ipv4")
+        .await
+        .unwrap_or_default();
+    let denied = backend
+        .list_set("inet", table_name, "deny_ipv4")
+        .await
+        .unwrap_or_default();
+    let temp_denied = backend
+        .list_set("inet", table_name, "temp_deny_ipv4")
+        .await
+        .unwrap_or_default();
     let threat_intel_count = get_threat_intel_count_fast();
 
     for ip in &denied {
@@ -916,7 +1156,13 @@ async fn fetch_nft_sets<B: FirewallBackend>(
         });
     }
 
-    (allowed.len(), denied.len(), temp_denied.len(), threat_intel_count, bans)
+    (
+        allowed.len(),
+        denied.len(),
+        temp_denied.len(),
+        threat_intel_count,
+        bans,
+    )
 }
 
 fn get_threat_intel_count_fast() -> usize {

@@ -86,8 +86,13 @@ impl DockerInspector {
         if let Ok(containers) = serde_json::from_str::<serde_json::Value>(json_str) {
             if let Some(arr) = containers.as_array() {
                 for c in arr {
-                    let image = c.get("Image").and_then(|i| i.as_str()).unwrap_or("").to_string();
-                    let name = c.get("Names")
+                    let image = c
+                        .get("Image")
+                        .and_then(|i| i.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let name = c
+                        .get("Names")
                         .and_then(|n| n.as_array())
                         .and_then(|names| names.first())
                         .and_then(|n| n.as_str())
@@ -97,8 +102,14 @@ impl DockerInspector {
 
                     if let Some(ports) = c.get("Ports").and_then(|p| p.as_array()) {
                         for p in ports {
-                            if let Some(public_port) = p.get("PublicPort").and_then(|pp| pp.as_u64()) {
-                                let proto = p.get("Type").and_then(|t| t.as_str()).unwrap_or("tcp").to_string();
+                            if let Some(public_port) =
+                                p.get("PublicPort").and_then(|pp| pp.as_u64())
+                            {
+                                let proto = p
+                                    .get("Type")
+                                    .and_then(|t| t.as_str())
+                                    .unwrap_or("tcp")
+                                    .to_string();
                                 mappings.push(ContainerPortMapping {
                                     port: public_port as u16,
                                     proto,
@@ -124,13 +135,37 @@ impl ProcNetCollector {
         let mut sockets = Vec::new();
 
         // 1. TCP IPv4
-        Self::parse_proc_file("/proc/net/tcp", SocketProto::Tcp, false, &inode_map, &mut sockets);
+        Self::parse_proc_file(
+            "/proc/net/tcp",
+            SocketProto::Tcp,
+            false,
+            &inode_map,
+            &mut sockets,
+        );
         // 2. TCP IPv6
-        Self::parse_proc_file("/proc/net/tcp6", SocketProto::Tcp, true, &inode_map, &mut sockets);
+        Self::parse_proc_file(
+            "/proc/net/tcp6",
+            SocketProto::Tcp,
+            true,
+            &inode_map,
+            &mut sockets,
+        );
         // 3. UDP IPv4
-        Self::parse_proc_file("/proc/net/udp", SocketProto::Udp, false, &inode_map, &mut sockets);
+        Self::parse_proc_file(
+            "/proc/net/udp",
+            SocketProto::Udp,
+            false,
+            &inode_map,
+            &mut sockets,
+        );
         // 4. UDP IPv6
-        Self::parse_proc_file("/proc/net/udp6", SocketProto::Udp, true, &inode_map, &mut sockets);
+        Self::parse_proc_file(
+            "/proc/net/udp6",
+            SocketProto::Udp,
+            true,
+            &inode_map,
+            &mut sockets,
+        );
 
         // Sort by protocol then port
         sockets.sort_by(|a, b| {
@@ -153,7 +188,8 @@ impl ProcNetCollector {
         let container_mappings = DockerInspector::get_container_port_mappings();
         for sock in &mut sockets {
             if let Some(mapping) = container_mappings.iter().find(|m| m.port == sock.port) {
-                sock.container_info = Some(format!("{} ({})", mapping.container_name, mapping.image));
+                sock.container_info =
+                    Some(format!("{} ({})", mapping.container_name, mapping.image));
             }
         }
 

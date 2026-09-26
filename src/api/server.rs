@@ -65,11 +65,7 @@ pub struct AdminServer {
 }
 
 impl AdminServer {
-    pub fn new(
-        config: AdminApiConfig,
-        event_bus: EventBus,
-        metrics: Arc<MetricsRegistry>,
-    ) -> Self {
+    pub fn new(config: AdminApiConfig, event_bus: EventBus, metrics: Arc<MetricsRegistry>) -> Self {
         let auth = AuthValidator::new(config.auth_token.clone());
         Self {
             config,
@@ -99,7 +95,12 @@ impl AdminServer {
                     .as_secs();
 
                 match event {
-                    SecurityEvent::TempBan { ip, duration_secs, reason, .. } => {
+                    SecurityEvent::TempBan {
+                        ip,
+                        duration_secs,
+                        reason,
+                        ..
+                    } => {
                         let mut map = active_bans.lock().await;
                         map.insert(
                             ip.to_string(),
@@ -144,9 +145,15 @@ impl AdminServer {
 
         self.spawn_event_listener();
 
-        let listener = TcpListener::bind(&self.config.bind_addr).await.map_err(|e| {
-            anyhow::anyhow!("Failed to bind Admin REST API server to {}: {}", self.config.bind_addr, e)
-        })?;
+        let listener = TcpListener::bind(&self.config.bind_addr)
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to bind Admin REST API server to {}: {}",
+                    self.config.bind_addr,
+                    e
+                )
+            })?;
 
         info!(
             "Admin REST API server listening on http://{}",
@@ -225,7 +232,11 @@ impl AdminServer {
         let first_line = lines[0];
         let parts: Vec<&str> = first_line.split_whitespace().collect();
         if parts.len() < 2 {
-            return Self::build_response(400, "Bad Request", r#"{"error":"Malformed request line"}"#);
+            return Self::build_response(
+                400,
+                "Bad Request",
+                r#"{"error":"Malformed request line"}"#,
+            );
         }
 
         let method = parts[0];
@@ -247,7 +258,11 @@ impl AdminServer {
 
         // Validate Bearer Authentication
         if !auth.validate(auth_header) {
-            return Self::build_response(401, "Unauthorized", r#"{"error":"Unauthorized - Invalid or missing Bearer token"}"#);
+            return Self::build_response(
+                401,
+                "Unauthorized",
+                r#"{"error":"Unauthorized - Invalid or missing Bearer token"}"#,
+            );
         }
 
         // Handle CORS Preflight
@@ -293,58 +308,60 @@ impl AdminServer {
 
             ("POST", "/api/v1/bans") | ("POST", "/api/v1/bans/") => {
                 match serde_json::from_str::<CreateBanRequest>(&body) {
-                    Ok(req) => {
-                        match IpAddr::from_str(&req.ip) {
-                            Ok(ip_addr) => {
-                                let now = SystemTime::now()
-                                    .duration_since(UNIX_EPOCH)
-                                    .unwrap_or_default()
-                                    .as_secs();
+                    Ok(req) => match IpAddr::from_str(&req.ip) {
+                        Ok(ip_addr) => {
+                            let now = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs();
 
-                                let record = BanRecord {
-                                    ip: req.ip.clone(),
-                                    permanent: req.permanent,
-                                    duration_secs: req.duration_secs,
-                                    reason: req.reason.clone(),
-                                    banned_at: now,
-                                };
+                            let record = BanRecord {
+                                ip: req.ip.clone(),
+                                permanent: req.permanent,
+                                duration_secs: req.duration_secs,
+                                reason: req.reason.clone(),
+                                banned_at: now,
+                            };
 
-                                {
-                                    let mut map = active_bans.lock().await;
-                                    map.insert(req.ip.clone(), record.clone());
-                                }
-
-                                if req.permanent || req.duration_secs.is_none() {
-                                    event_bus.publish(SecurityEvent::PermanentBan {
-                                        ip: ip_addr,
-                                        service: "admin_api".to_string(),
-                                        ports: vec![],
-                                        ban_count: 1,
-                                        reason: req.reason,
-                                        timestamp: now,
-                                    });
-                                } else {
-                                    event_bus.publish(SecurityEvent::TempBan {
-                                        ip: ip_addr,
-                                        service: "admin_api".to_string(),
-                                        ports: vec![],
-                                        duration_secs: req.duration_secs.unwrap_or(3600),
-                                        reason: req.reason,
-                                        timestamp: now,
-                                    });
-                                }
-
-                                let json = serde_json::to_string(&record).unwrap_or_default();
-                                Self::build_response(201, "Created", &json)
+                            {
+                                let mut map = active_bans.lock().await;
+                                map.insert(req.ip.clone(), record.clone());
                             }
-                            Err(_) => {
-                                Self::build_response(400, "Bad Request", r#"{"error":"Invalid IP address format"}"#)
+
+                            if req.permanent || req.duration_secs.is_none() {
+                                event_bus.publish(SecurityEvent::PermanentBan {
+                                    ip: ip_addr,
+                                    service: "admin_api".to_string(),
+                                    ports: vec![],
+                                    ban_count: 1,
+                                    reason: req.reason,
+                                    timestamp: now,
+                                });
+                            } else {
+                                event_bus.publish(SecurityEvent::TempBan {
+                                    ip: ip_addr,
+                                    service: "admin_api".to_string(),
+                                    ports: vec![],
+                                    duration_secs: req.duration_secs.unwrap_or(3600),
+                                    reason: req.reason,
+                                    timestamp: now,
+                                });
                             }
+
+                            let json = serde_json::to_string(&record).unwrap_or_default();
+                            Self::build_response(201, "Created", &json)
                         }
-                    }
-                    Err(e) => {
-                        Self::build_response(400, "Bad Request", &format!(r#"{{"error":"Failed to parse JSON body: {}"}}"#, e))
-                    }
+                        Err(_) => Self::build_response(
+                            400,
+                            "Bad Request",
+                            r#"{"error":"Invalid IP address format"}"#,
+                        ),
+                    },
+                    Err(e) => Self::build_response(
+                        400,
+                        "Bad Request",
+                        &format!(r#"{{"error":"Failed to parse JSON body: {}"}}"#, e),
+                    ),
                 }
             }
 
@@ -369,14 +386,27 @@ impl AdminServer {
                         });
 
                         if removed {
-                            Self::build_response(200, "OK", &format!(r#"{{"status":"unbanned","ip":"{}"}}"#, ip_str))
+                            Self::build_response(
+                                200,
+                                "OK",
+                                &format!(r#"{{"status":"unbanned","ip":"{}"}}"#, ip_str),
+                            )
                         } else {
-                            Self::build_response(200, "OK", &format!(r#"{{"status":"unbanned","ip":"{}","note":"IP was not in cache"}}"#, ip_str))
+                            Self::build_response(
+                                200,
+                                "OK",
+                                &format!(
+                                    r#"{{"status":"unbanned","ip":"{}","note":"IP was not in cache"}}"#,
+                                    ip_str
+                                ),
+                            )
                         }
                     }
-                    Err(_) => {
-                        Self::build_response(400, "Bad Request", r#"{"error":"Invalid IP address in URL path"}"#)
-                    }
+                    Err(_) => Self::build_response(
+                        400,
+                        "Bad Request",
+                        r#"{"error":"Invalid IP address in URL path"}"#,
+                    ),
                 }
             }
 
@@ -392,12 +422,12 @@ impl AdminServer {
     fn build_response(status_code: u16, status_text: &str, json_body: &str) -> Vec<u8> {
         format!(
             "HTTP/1.1 {} {}\r\n\
-            Content-Type: application/json; charset=utf-8\r\n\
-            Access-Control-Allow-Origin: *\r\n\
-            Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
-            Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
-            Content-Length: {}\r\n\
-            Connection: close\r\n\r\n{}",
+Content-Type: application/json; charset=utf-8\r\n\
+Access-Control-Allow-Origin: http://127.0.0.1:8080\r\n\
+Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
+Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
+Content-Length: {}\r\n\
+Connection: close\r\n\r\n{}",
             status_code,
             status_text,
             json_body.len(),
@@ -408,11 +438,11 @@ impl AdminServer {
 
     fn build_cors_preflight_response() -> Vec<u8> {
         b"HTTP/1.1 204 No Content\r\n\
-        Access-Control-Allow-Origin: *\r\n\
-        Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
-        Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
-        Content-Length: 0\r\n\
-        Connection: close\r\n\r\n"
+Access-Control-Allow-Origin: http://127.0.0.1:8080\r\n\
+Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
+Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
+Content-Length: 0\r\n\
+Connection: close\r\n\r\n"
             .to_vec()
     }
 }
@@ -438,12 +468,14 @@ mod tests {
             &metrics,
             start_time,
             &active_bans,
-        ).await;
+        )
+        .await;
         let resp_str = String::from_utf8_lossy(&resp);
         assert!(resp_str.contains("401 Unauthorized"));
 
         // 2. Authenticated GET /api/v1/status -> 200
-        let req_status = "GET /api/v1/status HTTP/1.1\r\nAuthorization: Bearer my_secret_token\r\n\r\n";
+        let req_status =
+            "GET /api/v1/status HTTP/1.1\r\nAuthorization: Bearer my_secret_token\r\n\r\n";
         let resp = AdminServer::handle_http_request(
             req_status,
             &auth,
@@ -451,7 +483,8 @@ mod tests {
             &metrics,
             start_time,
             &active_bans,
-        ).await;
+        )
+        .await;
         let resp_str = String::from_utf8_lossy(&resp);
         assert!(resp_str.contains("200 OK"));
         assert!(resp_str.contains("rules_count"));
@@ -465,13 +498,15 @@ mod tests {
             &metrics,
             start_time,
             &active_bans,
-        ).await;
+        )
+        .await;
         let resp_str = String::from_utf8_lossy(&resp);
         assert!(resp_str.contains("201 Created"));
         assert!(resp_str.contains("198.51.100.44"));
 
         // 4. Authenticated GET /api/v1/bans -> 200 contains the new ban
-        let req_bans_list = "GET /api/v1/bans HTTP/1.1\r\nAuthorization: Bearer my_secret_token\r\n\r\n";
+        let req_bans_list =
+            "GET /api/v1/bans HTTP/1.1\r\nAuthorization: Bearer my_secret_token\r\n\r\n";
         let resp = AdminServer::handle_http_request(
             req_bans_list,
             &auth,
@@ -479,7 +514,8 @@ mod tests {
             &metrics,
             start_time,
             &active_bans,
-        ).await;
+        )
+        .await;
         let resp_str = String::from_utf8_lossy(&resp);
         assert!(resp_str.contains("200 OK"));
         assert!(resp_str.contains("198.51.100.44"));
@@ -493,7 +529,8 @@ mod tests {
             &metrics,
             start_time,
             &active_bans,
-        ).await;
+        )
+        .await;
         let resp_str = String::from_utf8_lossy(&resp);
         assert!(resp_str.contains("200 OK"));
         assert!(resp_str.contains("unbanned"));

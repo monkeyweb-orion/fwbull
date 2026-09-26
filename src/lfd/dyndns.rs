@@ -64,10 +64,7 @@ impl<B: FirewallBackend + Clone + 'static> DynDnsWorker<B> {
                     let removed: Vec<IpAddr> = old_ips.difference(&new_ips).copied().collect();
 
                     if !added.is_empty() || !removed.is_empty() {
-                        info!(
-                            "DynDNS change for '{}': +{:?} -{:?}",
-                            host, added, removed
-                        );
+                        info!("DynDNS change for '{}': +{:?} -{:?}", host, added, removed);
 
                         // Add new IPs to allow_ipv4 / allow_ipv6
                         for ip in &added {
@@ -117,7 +114,9 @@ impl<B: FirewallBackend + Clone + 'static> DynDnsWorker<B> {
                 Err(e) => {
                     warn!(
                         "DynDNS resolution error for '{}': {}. Preserving cached IPs: {:?}",
-                        host, e, self.cache.get(host)
+                        host,
+                        e,
+                        self.cache.get(host)
                     );
                 }
             }
@@ -175,10 +174,20 @@ mod tests {
     #[async_trait]
     impl FirewallBackend for MockBackend {
         async fn apply_ruleset(&self, _ruleset: &str) -> anyhow::Result<CommandOutput> {
-            Ok(CommandOutput { success: true, stdout: "".into(), stderr: "".into(), status_code: Some(0) })
+            Ok(CommandOutput {
+                success: true,
+                stdout: "".into(),
+                stderr: "".into(),
+                status_code: Some(0),
+            })
         }
         async fn delete_table(&self, _family: &str, _table: &str) -> anyhow::Result<CommandOutput> {
-            Ok(CommandOutput { success: true, stdout: "".into(), stderr: "".into(), status_code: Some(0) })
+            Ok(CommandOutput {
+                success: true,
+                stdout: "".into(),
+                stderr: "".into(),
+                status_code: Some(0),
+            })
         }
         async fn table_exists(&self, _family: &str, _table: &str) -> anyhow::Result<bool> {
             Ok(true)
@@ -192,8 +201,16 @@ mod tests {
             _timeout_secs: Option<u64>,
             _comment: Option<&str>,
         ) -> anyhow::Result<CommandOutput> {
-            self.added.lock().unwrap().push((set_name.to_string(), element.to_string()));
-            Ok(CommandOutput { success: true, stdout: "".into(), stderr: "".into(), status_code: Some(0) })
+            self.added
+                .lock()
+                .unwrap()
+                .push((set_name.to_string(), element.to_string()));
+            Ok(CommandOutput {
+                success: true,
+                stdout: "".into(),
+                stderr: "".into(),
+                status_code: Some(0),
+            })
         }
         async fn delete_set_element(
             &self,
@@ -202,8 +219,16 @@ mod tests {
             set_name: &str,
             element: &str,
         ) -> anyhow::Result<CommandOutput> {
-            self.deleted.lock().unwrap().push((set_name.to_string(), element.to_string()));
-            Ok(CommandOutput { success: true, stdout: "".into(), stderr: "".into(), status_code: Some(0) })
+            self.deleted
+                .lock()
+                .unwrap()
+                .push((set_name.to_string(), element.to_string()));
+            Ok(CommandOutput {
+                success: true,
+                stdout: "".into(),
+                stderr: "".into(),
+                status_code: Some(0),
+            })
         }
         async fn list_set(&self, _f: &str, _t: &str, _s: &str) -> anyhow::Result<Vec<String>> {
             Ok(vec![])
@@ -212,9 +237,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_dyndns_resolve_localhost() {
-        let ips = DynDnsWorker::<MockBackend>::resolve_host("localhost").await.unwrap();
+        let ips = DynDnsWorker::<MockBackend>::resolve_host("localhost")
+            .await
+            .unwrap();
         assert!(!ips.is_empty());
-        assert!(ips.contains(&"127.0.0.1".parse().unwrap()) || ips.contains(&"::1".parse().unwrap()));
+        assert!(
+            ips.contains(&"127.0.0.1".parse().unwrap()) || ips.contains(&"::1".parse().unwrap())
+        );
     }
 
     #[tokio::test]
@@ -238,7 +267,10 @@ mod tests {
         drop(added);
 
         let event = sub.try_recv().unwrap();
-        if let SecurityEvent::DynDnsUpdated { host, added_ips, .. } = event {
+        if let SecurityEvent::DynDnsUpdated {
+            host, added_ips, ..
+        } = event
+        {
             assert_eq!(host, "localhost");
             assert!(!added_ips.is_empty());
         } else {

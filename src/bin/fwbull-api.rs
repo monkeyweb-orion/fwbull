@@ -118,32 +118,30 @@ async fn main() -> anyhow::Result<()> {
         bind_addr.set_port(port);
     }
 
-    let auth_token = args
-        .token
-        .or(env_token)
-        .or_else(|| {
-            if config.api.auth_token.is_empty() {
-                None
-            } else {
-                Some(config.api.auth_token.clone())
-            }
-        });
+    let auth_token = args.token.or(env_token).or_else(|| {
+        if config.api.auth_token.is_empty() {
+            None
+        } else {
+            Some(config.api.auth_token.clone())
+        }
+    });
 
     let socket_path = args
         .socket
         .or(env_socket)
         .or_else(|| config.plugins.control_socket.clone())
         .unwrap_or_else(|| {
-            if Path::new("/run/fwbull/control.sock").exists() {
-                PathBuf::from("/run/fwbull/control.sock")
-            } else if Path::new("/var/run/fwbull/control.sock").exists() {
+            if Path::new("/var/run/fwbull/control.sock").exists() {
                 PathBuf::from("/var/run/fwbull/control.sock")
             } else {
-                PathBuf::from("/tmp/fwbull_control.sock")
+                PathBuf::from("/run/fwbull/control.sock")
             }
         });
 
-    info!("Starting fwbull-api standalone gateway v{}", env!("CARGO_PKG_VERSION"));
+    info!(
+        "Starting fwbull-api standalone gateway v{}",
+        env!("CARGO_PKG_VERSION")
+    );
     info!("HTTP Server binding to: http://{}", bind_addr);
     info!("Connecting to daemon IPC socket at: {:?}", socket_path);
 
@@ -227,7 +225,11 @@ async fn process_http_request(raw_request: &str, state: &AppState) -> Vec<u8> {
         }
         let lower = line.to_lowercase();
         if lower.starts_with("authorization:") {
-            auth_header = Some(line.trim_start_matches(|c| c != ':').trim_start_matches(':').trim());
+            auth_header = Some(
+                line.trim_start_matches(|c| c != ':')
+                    .trim_start_matches(':')
+                    .trim(),
+            );
         }
     }
 
@@ -235,14 +237,28 @@ async fn process_http_request(raw_request: &str, state: &AppState) -> Vec<u8> {
     if let Some(ref required_token) = state.auth_token {
         let is_valid = match auth_header {
             Some(hdr) => {
-                let token = hdr.trim_start_matches("Bearer ").trim_start_matches("bearer ").trim();
-                token == required_token
+                let trimmed = hdr.trim();
+                if let Some(token) = trimmed
+                    .strip_prefix("Bearer ")
+                    .or_else(|| trimmed.strip_prefix("bearer "))
+                {
+                    fwbull::api::auth::constant_time_compare(
+                        token.trim().as_bytes(),
+                        required_token.as_bytes(),
+                    )
+                } else {
+                    false
+                }
             }
             None => false,
         };
 
         if !is_valid {
-            return build_response(401, "Unauthorized", r#"{"error":"Unauthorized: Missing or invalid Bearer token"}"#);
+            return build_response(
+                401,
+                "Unauthorized",
+                r#"{"error":"Unauthorized: Missing or invalid Bearer token"}"#,
+            );
         }
     }
 
@@ -258,16 +274,27 @@ async fn process_http_request(raw_request: &str, state: &AppState) -> Vec<u8> {
             match state.ipc.send_command(&ControlCommand::GetStatus).await {
                 Ok(resp) => {
                     if resp.status == "ok" {
-                        let json = resp.data.map(|d| serde_json::to_string_pretty(&d).unwrap_or_default()).unwrap_or_else(|| r#"{"status":"ok"}"#.to_string());
+                        let json = resp
+                            .data
+                            .map(|d| serde_json::to_string_pretty(&d).unwrap_or_default())
+                            .unwrap_or_else(|| r#"{"status":"ok"}"#.to_string());
                         build_response(200, "OK", &json)
                     } else {
-                        let err = resp.error.unwrap_or_else(|| "Unknown daemon error".to_string());
-                        build_response(500, "Internal Server Error", &format!(r#"{{"error":"{}"}}"#, err))
+                        let err = resp
+                            .error
+                            .unwrap_or_else(|| "Unknown daemon error".to_string());
+                        build_response(
+                            500,
+                            "Internal Server Error",
+                            &format!(r#"{{"error":"{}"}}"#, err),
+                        )
                     }
                 }
-                Err(e) => {
-                    build_response(503, "Service Unavailable", &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e))
-                }
+                Err(e) => build_response(
+                    503,
+                    "Service Unavailable",
+                    &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e),
+                ),
             }
         }
 
@@ -275,53 +302,74 @@ async fn process_http_request(raw_request: &str, state: &AppState) -> Vec<u8> {
             match state.ipc.send_command(&ControlCommand::ListBans).await {
                 Ok(resp) => {
                     if resp.status == "ok" {
-                        let json = resp.data.map(|d| serde_json::to_string_pretty(&d).unwrap_or_default()).unwrap_or_else(|| "[]".to_string());
+                        let json = resp
+                            .data
+                            .map(|d| serde_json::to_string_pretty(&d).unwrap_or_default())
+                            .unwrap_or_else(|| "[]".to_string());
                         build_response(200, "OK", &json)
                     } else {
-                        let err = resp.error.unwrap_or_else(|| "Failed to fetch bans".to_string());
-                        build_response(500, "Internal Server Error", &format!(r#"{{"error":"{}"}}"#, err))
+                        let err = resp
+                            .error
+                            .unwrap_or_else(|| "Failed to fetch bans".to_string());
+                        build_response(
+                            500,
+                            "Internal Server Error",
+                            &format!(r#"{{"error":"{}"}}"#, err),
+                        )
                     }
                 }
-                Err(e) => {
-                    build_response(503, "Service Unavailable", &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e))
-                }
+                Err(e) => build_response(
+                    503,
+                    "Service Unavailable",
+                    &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e),
+                ),
             }
         }
 
         ("POST", "/api/v1/bans") | ("POST", "/api/v1/bans/") => {
             match serde_json::from_str::<CreateBanPayload>(&body) {
-                Ok(payload) => {
-                    match IpAddr::from_str(&payload.ip) {
-                        Ok(ip) => {
-                            let cmd = ControlCommand::AddBan {
-                                ip,
-                                permanent: payload.permanent,
-                                duration_secs: payload.duration_secs,
-                                reason: payload.reason.clone(),
-                            };
-                            match state.ipc.send_command(&cmd).await {
-                                Ok(resp) => {
-                                    if resp.status == "ok" {
-                                        let json = serde_json::to_string(&payload).unwrap_or_default();
-                                        build_response(201, "Created", &json)
-                                    } else {
-                                        let err = resp.error.unwrap_or_else(|| "Failed to add ban".to_string());
-                                        build_response(500, "Internal Server Error", &format!(r#"{{"error":"{}"}}"#, err))
-                                    }
-                                }
-                                Err(e) => {
-                                    build_response(503, "Service Unavailable", &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e))
+                Ok(payload) => match IpAddr::from_str(&payload.ip) {
+                    Ok(ip) => {
+                        let cmd = ControlCommand::AddBan {
+                            ip,
+                            permanent: payload.permanent,
+                            duration_secs: payload.duration_secs,
+                            reason: payload.reason.clone(),
+                        };
+                        match state.ipc.send_command(&cmd).await {
+                            Ok(resp) => {
+                                if resp.status == "ok" {
+                                    let json = serde_json::to_string(&payload).unwrap_or_default();
+                                    build_response(201, "Created", &json)
+                                } else {
+                                    let err = resp
+                                        .error
+                                        .unwrap_or_else(|| "Failed to add ban".to_string());
+                                    build_response(
+                                        500,
+                                        "Internal Server Error",
+                                        &format!(r#"{{"error":"{}"}}"#, err),
+                                    )
                                 }
                             }
-                        }
-                        Err(_) => {
-                            build_response(400, "Bad Request", r#"{"error":"Invalid IP address format"}"#)
+                            Err(e) => build_response(
+                                503,
+                                "Service Unavailable",
+                                &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e),
+                            ),
                         }
                     }
-                }
-                Err(e) => {
-                    build_response(400, "Bad Request", &format!(r#"{{"error":"Failed to parse JSON body: {}"}}"#, e))
-                }
+                    Err(_) => build_response(
+                        400,
+                        "Bad Request",
+                        r#"{"error":"Invalid IP address format"}"#,
+                    ),
+                },
+                Err(e) => build_response(
+                    400,
+                    "Bad Request",
+                    &format!(r#"{{"error":"Failed to parse JSON body: {}"}}"#, e),
+                ),
             }
         }
 
@@ -333,20 +381,34 @@ async fn process_http_request(raw_request: &str, state: &AppState) -> Vec<u8> {
                     match state.ipc.send_command(&cmd).await {
                         Ok(resp) => {
                             if resp.status == "ok" {
-                                build_response(200, "OK", &format!(r#"{{"status":"unbanned","ip":"{}"}}"#, ip_str))
+                                build_response(
+                                    200,
+                                    "OK",
+                                    &format!(r#"{{"status":"unbanned","ip":"{}"}}"#, ip_str),
+                                )
                             } else {
-                                let err = resp.error.unwrap_or_else(|| "Failed to unban IP".to_string());
-                                build_response(500, "Internal Server Error", &format!(r#"{{"error":"{}"}}"#, err))
+                                let err = resp
+                                    .error
+                                    .unwrap_or_else(|| "Failed to unban IP".to_string());
+                                build_response(
+                                    500,
+                                    "Internal Server Error",
+                                    &format!(r#"{{"error":"{}"}}"#, err),
+                                )
                             }
                         }
-                        Err(e) => {
-                            build_response(503, "Service Unavailable", &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e))
-                        }
+                        Err(e) => build_response(
+                            503,
+                            "Service Unavailable",
+                            &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e),
+                        ),
                     }
                 }
-                Err(_) => {
-                    build_response(400, "Bad Request", r#"{"error":"Invalid IP address format in URL path"}"#)
-                }
+                Err(_) => build_response(
+                    400,
+                    "Bad Request",
+                    r#"{"error":"Invalid IP address format in URL path"}"#,
+                ),
             }
         }
 
@@ -357,12 +419,18 @@ async fn process_http_request(raw_request: &str, state: &AppState) -> Vec<u8> {
                         build_response(200, "OK", r#"{"status":"reloaded"}"#)
                     } else {
                         let err = resp.error.unwrap_or_else(|| "Failed to reload".to_string());
-                        build_response(500, "Internal Server Error", &format!(r#"{{"error":"{}"}}"#, err))
+                        build_response(
+                            500,
+                            "Internal Server Error",
+                            &format!(r#"{{"error":"{}"}}"#, err),
+                        )
                     }
                 }
-                Err(e) => {
-                    build_response(503, "Service Unavailable", &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e))
-                }
+                Err(e) => build_response(
+                    503,
+                    "Service Unavailable",
+                    &format!(r#"{{"error":"Daemon socket unreachable: {}"}}"#, e),
+                ),
             }
         }
 
@@ -373,12 +441,12 @@ async fn process_http_request(raw_request: &str, state: &AppState) -> Vec<u8> {
 fn build_response(status_code: u16, status_text: &str, json_body: &str) -> Vec<u8> {
     format!(
         "HTTP/1.1 {} {}\r\n\
-        Content-Type: application/json; charset=utf-8\r\n\
-        Access-Control-Allow-Origin: *\r\n\
-        Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
-        Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
-        Content-Length: {}\r\n\
-        Connection: close\r\n\r\n{}",
+Content-Type: application/json; charset=utf-8\r\n\
+Access-Control-Allow-Origin: http://127.0.0.1:8080\r\n\
+Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
+Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
+Content-Length: {}\r\n\
+Connection: close\r\n\r\n{}",
         status_code,
         status_text,
         json_body.len(),
@@ -388,13 +456,12 @@ fn build_response(status_code: u16, status_text: &str, json_body: &str) -> Vec<u
 }
 
 fn build_cors_preflight_response() -> Vec<u8> {
-    "HTTP/1.1 204 No Content\r\n\
-    Access-Control-Allow-Origin: *\r\n\
-    Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
-    Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
-    Access-Control-Max-Age: 86400\r\n\
-    Content-Length: 0\r\n\
-    Connection: close\r\n\r\n"
-        .as_bytes()
+    b"HTTP/1.1 204 No Content\r\n\
+Access-Control-Allow-Origin: http://127.0.0.1:8080\r\n\
+Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
+Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
+Access-Control-Max-Age: 86400\r\n\
+Content-Length: 0\r\n\
+Connection: close\r\n\r\n"
         .to_vec()
 }

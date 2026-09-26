@@ -57,25 +57,48 @@ impl DaemonEngine {
         }
 
         // Periodically sync live nftables set sizes into metrics
-        super::subsystems::spawn_metrics_poller(backend.clone(), table_name.clone(), metrics_registry.clone(), &shutdown_tx);
+        super::subsystems::spawn_metrics_poller(
+            backend.clone(),
+            table_name.clone(),
+            metrics_registry.clone(),
+            &shutdown_tx,
+        );
 
         // Initialize Prometheus Metrics HTTP Server if enabled
         super::subsystems::spawn_metrics_server(&config, metrics_registry.clone(), &shutdown_tx);
 
         // Initialize Admin REST API Server if enabled
-        super::subsystems::spawn_admin_api(&config, &event_bus, metrics_registry.clone(), &shutdown_tx);
+        super::subsystems::spawn_admin_api(
+            &config,
+            &event_bus,
+            metrics_registry.clone(),
+            &shutdown_tx,
+        );
 
         // Initialize Notifications (Webhooks & Script Hooks)
         super::subsystems::spawn_notifications(&config, &event_bus);
 
         // Initialize Unix Domain Socket IPC (Plugins & Control / Admin API)
-        super::subsystems::spawn_ipc(&config, &event_bus, &backend, &table_name, metrics_registry.clone()).await;
+        super::subsystems::spawn_ipc(
+            &config,
+            &event_bus,
+            &backend,
+            &table_name,
+            metrics_registry.clone(),
+        )
+        .await;
 
         // Initialize Dynamic DNS (DynDNS) Worker
         super::subsystems::spawn_dyndns(&config, &backend, &table_name, &event_bus);
 
         // Initialize Threat Intelligence Feed Synchronizer
-        super::subsystems::spawn_threat_intel(&config, &backend, &table_name, metrics_registry.clone(), &shutdown_tx);
+        super::subsystems::spawn_threat_intel(
+            &config,
+            &backend,
+            &table_name,
+            metrics_registry.clone(),
+            &shutdown_tx,
+        );
 
         // Initialize AbuseIPDB Auto-Reporter
         super::subsystems::spawn_abuseipdb(&config, &event_bus, &shutdown_tx);
@@ -99,10 +122,22 @@ impl DaemonEngine {
         super::subsystems::spawn_messenger(&config, &shutdown_tx);
 
         // Initialize Distributed Cluster Mesh Sync
-        super::subsystems::spawn_cluster_mesh(&config, &backend, &table_name, &event_bus, &shutdown_tx);
+        super::subsystems::spawn_cluster_mesh(
+            &config,
+            &backend,
+            &table_name,
+            &event_bus,
+            &shutdown_tx,
+        );
 
         // Initialize Port Knocking Daemon
-        super::subsystems::spawn_portknocking(&config, &backend, &table_name, &event_bus, &shutdown_tx);
+        super::subsystems::spawn_portknocking(
+            &config,
+            &backend,
+            &table_name,
+            &event_bus,
+            &shutdown_tx,
+        );
 
         // Initialize Log Failure Daemon (LFD)
         super::subsystems::spawn_lfd(&config, &table_name, &event_bus);

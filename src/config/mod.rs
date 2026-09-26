@@ -146,8 +146,8 @@ impl FwConfig {
         let mut loaded_files = Vec::new();
 
         if let Some(ref file_path) = resolved_file {
-            let content = fs::read_to_string(file_path)
-                .map_err(|e| ConfigError::Io(file_path.clone(), e))?;
+            let content =
+                fs::read_to_string(file_path).map_err(|e| ConfigError::Io(file_path.clone(), e))?;
             let file_val: toml::Value = toml::from_str(&content)
                 .map_err(|e| ConfigError::FileParse(file_path.clone(), e.to_string()))?;
 
@@ -160,7 +160,10 @@ impl FwConfig {
                 {
                     let cd_path = PathBuf::from(cfg_conf_dir);
                     let final_cd = if cd_path.is_relative() {
-                        file_path.parent().map(|p| p.join(&cd_path)).unwrap_or(cd_path)
+                        file_path
+                            .parent()
+                            .map(|p| p.join(&cd_path))
+                            .unwrap_or(cd_path)
                     } else {
                         cd_path
                     };
@@ -207,7 +210,10 @@ impl FwConfig {
                 if !p.exists() {
                     return Err(ConfigError::Io(
                         p.to_path_buf(),
-                        std::io::Error::new(std::io::ErrorKind::NotFound, "Configuration file not found"),
+                        std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "Configuration file not found",
+                        ),
                     ));
                 }
             }
@@ -632,7 +638,8 @@ impl LfdConfig {
                     }
                 }
                 // If standard syslog files exist, use file
-                if Path::new("/var/log/auth.log").exists() || Path::new("/var/log/secure").exists() {
+                if Path::new("/var/log/auth.log").exists() || Path::new("/var/log/secure").exists()
+                {
                     return false;
                 }
                 // If systemd journal runtime exists or journalctl is available, use journald
@@ -1495,16 +1502,11 @@ fn default_tcp_out() -> Vec<PortRange> {
 }
 
 fn default_udp_in() -> Vec<PortRange> {
-    vec![
-        PortRange::single(53),
-    ]
+    vec![PortRange::single(53)]
 }
 
 fn default_udp_out() -> Vec<PortRange> {
-    vec![
-        PortRange::single(53),
-        PortRange::single(123),
-    ]
+    vec![PortRange::single(53), PortRange::single(123)]
 }
 
 /// Prometheus metrics exporter configuration
@@ -2073,8 +2075,14 @@ mod tests {
         let cfg = FwConfig::from_str(toml_str).unwrap();
         assert!(cfg.lfd.selective_ban);
         assert_eq!(cfg.lfd.watchers.len(), 1);
-        assert_eq!(cfg.lfd.watchers[0].ports, vec![PortRange::single(80), PortRange::single(443)]);
-        assert_eq!(cfg.lfd.watchers[0].rules[0].ports, vec![PortRange::single(80)]);
+        assert_eq!(
+            cfg.lfd.watchers[0].ports,
+            vec![PortRange::single(80), PortRange::single(443)]
+        );
+        assert_eq!(
+            cfg.lfd.watchers[0].rules[0].ports,
+            vec![PortRange::single(80)]
+        );
         assert!(cfg.dyndns.enabled);
         assert_eq!(cfg.dyndns.hosts.len(), 2);
         assert_eq!(cfg.dyndns.interval_secs, 60);
@@ -2112,7 +2120,10 @@ mod tests {
         );
 
         assert!(cfg.dirwatch.enabled);
-        assert_eq!(cfg.dirwatch.paths, vec![PathBuf::from("/tmp"), PathBuf::from("/dev/shm")]);
+        assert_eq!(
+            cfg.dirwatch.paths,
+            vec![PathBuf::from("/tmp"), PathBuf::from("/dev/shm")]
+        );
         assert!(cfg.dirwatch.quarantine);
         assert_eq!(cfg.dirwatch.scan_extensions, vec!["php", "sh", "py"]);
         assert!(cfg.dirwatch.check_elf);
@@ -2186,7 +2197,10 @@ mod tests {
         assert_eq!(cfg.cluster.node_id, "fw-node-alpha");
         assert_eq!(cfg.cluster.bind_addr, "0.0.0.0:9876");
         assert_eq!(cfg.cluster.peers.len(), 2);
-        assert_eq!(cfg.cluster.cluster_secret, "super_secure_mesh_secret_key_123");
+        assert_eq!(
+            cfg.cluster.cluster_secret,
+            "super_secure_mesh_secret_key_123"
+        );
         assert!(cfg.cluster.sync_temp_bans);
         assert!(cfg.cluster.sync_perm_bans);
         assert_eq!(cfg.cluster.clock_skew_secs, 45);
@@ -2195,7 +2209,10 @@ mod tests {
         assert_eq!(cfg.portknocking.services.len(), 1);
         assert_eq!(cfg.portknocking.services[0].name, "SSH-Secret");
         assert_eq!(cfg.portknocking.services[0].target_port, 22);
-        assert_eq!(cfg.portknocking.services[0].sequence, vec![7000, 8000, 9000]);
+        assert_eq!(
+            cfg.portknocking.services[0].sequence,
+            vec![7000, 8000, 9000]
+        );
         assert_eq!(cfg.portknocking.services[0].protocol, "tcp");
         assert_eq!(cfg.portknocking.services[0].window_secs, 10);
         assert_eq!(cfg.portknocking.services[0].open_secs, 1800);
@@ -2242,7 +2259,10 @@ mod tests {
         assert_eq!(cfg.threat_intel.download_timeout_secs, 20);
         assert_eq!(cfg.threat_intel.feeds.len(), 1);
         assert_eq!(cfg.threat_intel.feeds[0].name, "custom-blocklist");
-        assert_eq!(cfg.threat_intel.feeds[0].url, "https://example.com/badips.txt");
+        assert_eq!(
+            cfg.threat_intel.feeds[0].url,
+            "https://example.com/badips.txt"
+        );
         assert!(cfg.threat_intel.feeds[0].enabled);
 
         assert!(cfg.threat_intel.abuseipdb.enabled);
@@ -2371,7 +2391,10 @@ mod tests {
         assert!(cfg.geoip.enabled);
         assert!(cfg.geoip.auto_update);
         assert_eq!(cfg.geoip.update_interval_days, 14);
-        assert_eq!(cfg.geoip.source_url_v4, "https://www.ipdeny.com/ipblocks/data/countries/{cc}.zone");
+        assert_eq!(
+            cfg.geoip.source_url_v4,
+            "https://www.ipdeny.com/ipblocks/data/countries/{cc}.zone"
+        );
 
         let countries = cfg.geoip.all_configured_countries();
         assert_eq!(countries, vec!["BR", "CN", "FR", "RU", "US"]);
@@ -2392,9 +2415,15 @@ mod tests {
 
         let cfg = FwConfig::from_str(toml_str).unwrap();
         assert_eq!(cfg.ports.tcp_in, vec![PortRange::single(22)]);
-        assert_eq!(cfg.ports.tcp_deny_in, vec![PortRange::single(23), PortRange::range(8000, 8080).unwrap()]);
+        assert_eq!(
+            cfg.ports.tcp_deny_in,
+            vec![PortRange::single(23), PortRange::range(8000, 8080).unwrap()]
+        );
         assert_eq!(cfg.ports.udp_deny_in, vec![PortRange::single(5060)]);
-        assert_eq!(cfg.ports.tcp_deny_out, vec![PortRange::single(25), PortRange::single(465)]);
+        assert_eq!(
+            cfg.ports.tcp_deny_out,
+            vec![PortRange::single(25), PortRange::single(465)]
+        );
         assert_eq!(cfg.ports.udp_deny_out, vec![PortRange::single(1900)]);
         assert!(cfg.ports.filter_outbound);
     }
@@ -2422,7 +2451,10 @@ mod tests {
         assert_eq!(cfg.cloudflare.mode, "challenge");
         assert!(!cfg.cloudflare.sync_perm_bans);
         assert_eq!(cfg.cloudflare.timeout_secs, 25);
-        assert_eq!(cfg.cloudflare.state_file, PathBuf::from("/tmp/cf_state.json"));
+        assert_eq!(
+            cfg.cloudflare.state_file,
+            PathBuf::from("/tmp/cf_state.json")
+        );
 
         let resolved = cfg.cloudflare.resolved_zone_ids();
         assert_eq!(resolved, vec!["zone_1", "zone_2", "zone_legacy"]);
@@ -2450,7 +2482,10 @@ mod tests {
         let cfg = FwConfig::from_str(toml_str).unwrap();
         assert_eq!(cfg.lfd.watchers.len(), 2);
         assert_eq!(cfg.lfd.watchers[0].name, "nginx-site-a");
-        assert_eq!(cfg.lfd.watchers[0].cloudflare_zone_id.as_deref(), Some("zone_site_a"));
+        assert_eq!(
+            cfg.lfd.watchers[0].cloudflare_zone_id.as_deref(),
+            Some("zone_site_a")
+        );
         assert_eq!(cfg.lfd.watchers[1].name, "nginx-generic");
         assert_eq!(cfg.lfd.watchers[1].cloudflare_zone_id, None);
     }
@@ -2468,10 +2503,16 @@ mod tests {
 
         let cfg = FwConfig::from_str(toml_str).unwrap();
         assert!(cfg.cloudflare.origin_protection.enabled);
-        assert_eq!(cfg.cloudflare.origin_protection.web_ports, vec![80, 443, 8443]);
+        assert_eq!(
+            cfg.cloudflare.origin_protection.web_ports,
+            vec![80, 443, 8443]
+        );
         assert!(cfg.cloudflare.origin_protection.auto_update_ips);
         assert_eq!(cfg.cloudflare.origin_protection.update_interval_hours, 72);
-        assert_eq!(cfg.cloudflare.origin_protection.cache_path, PathBuf::from("/tmp/cf_ips.cache"));
+        assert_eq!(
+            cfg.cloudflare.origin_protection.cache_path,
+            PathBuf::from("/tmp/cf_ips.cache")
+        );
     }
 
     #[test]
@@ -2526,7 +2567,10 @@ mod tests {
         assert!(cfg.ports.tcp_in.contains(&PortRange::single(22)));
         assert!(cfg.ports.tcp_in.contains(&PortRange::single(80)));
         assert!(cfg.ports.tcp_in.contains(&PortRange::single(443)));
-        assert!(cfg.ports.tcp_in.contains(&PortRange::range(8000, 8080).unwrap()));
+        assert!(cfg
+            .ports
+            .tcp_in
+            .contains(&PortRange::range(8000, 8080).unwrap()));
 
         assert_eq!(cfg.ports.tcp_out.len(), 2);
         assert_eq!(cfg.lists.allow_ips.len(), 2);
@@ -2568,7 +2612,10 @@ mod tests {
         assert_eq!(cfg.lfd.watchers.len(), 3);
         let nginx_watcher = cfg.lfd.watchers.iter().find(|w| w.name == "nginx").unwrap();
         assert_eq!(nginx_watcher.max_failures, 10);
-        assert_eq!(nginx_watcher.log_path, PathBuf::from("/var/log/nginx/access.log"));
+        assert_eq!(
+            nginx_watcher.log_path,
+            PathBuf::from("/var/log/nginx/access.log")
+        );
         assert!(cfg.lfd.watchers.iter().any(|w| w.name == "sshd"));
         assert!(cfg.lfd.watchers.iter().any(|w| w.name == "proftpd"));
     }
@@ -2729,5 +2776,3 @@ mod tests {
         let _ = fs::remove_dir_all(&test_dir);
     }
 }
-
-

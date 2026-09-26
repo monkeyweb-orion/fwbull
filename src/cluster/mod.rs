@@ -84,15 +84,23 @@ impl ClusterMeshWorker {
                         let packet = match SignedClusterPacket::decode(packet_bytes) {
                             Ok(p) => p,
                             Err(e) => {
-                                debug!("Received malformed cluster packet from {}: {}", peer_addr, e);
+                                debug!(
+                                    "Received malformed cluster packet from {}: {}",
+                                    peer_addr, e
+                                );
                                 continue;
                             }
                         };
 
-                        let msg = match packet.verify(&config_recv.cluster_secret, config_recv.clock_skew_secs) {
+                        let msg = match packet
+                            .verify(&config_recv.cluster_secret, config_recv.clock_skew_secs)
+                        {
                             Ok(m) => m,
                             Err(e) => {
-                                warn!("Rejected unauthorized cluster packet from {}: {}", peer_addr, e);
+                                warn!(
+                                    "Rejected unauthorized cluster packet from {}: {}",
+                                    peer_addr, e
+                                );
                                 continue;
                             }
                         };
@@ -106,7 +114,10 @@ impl ClusterMeshWorker {
                         {
                             let mut d = dedup_recv.lock().await;
                             if !d.check_and_record(&msg.msg_id) {
-                                debug!("Discarded duplicate cluster message {} from {}", msg.msg_id, msg.node_id);
+                                debug!(
+                                    "Discarded duplicate cluster message {} from {}",
+                                    msg.msg_id, msg.node_id
+                                );
                                 continue;
                             }
                         }
@@ -118,9 +129,16 @@ impl ClusterMeshWorker {
 
                         // Apply action to local nftables ruleset
                         match &msg.action {
-                            ClusterAction::TempBan { ip, service, ports, duration_secs, reason } => {
+                            ClusterAction::TempBan {
+                                ip,
+                                service,
+                                ports,
+                                duration_secs,
+                                reason,
+                            } => {
                                 let ip_str = ip.to_string();
-                                let comment = format!("Cluster sync from {} ({})", msg.node_id, reason);
+                                let comment =
+                                    format!("Cluster sync from {} ({})", msg.node_id, reason);
                                 if !ports.is_empty() {
                                     for &p in ports {
                                         let _ = IpSetManager::add_port_ban(
@@ -131,7 +149,8 @@ impl ClusterMeshWorker {
                                             false,
                                             Some(*duration_secs),
                                             Some(&comment),
-                                        ).await;
+                                        )
+                                        .await;
                                     }
                                 } else {
                                     let _ = IpSetManager::add_ip(
@@ -142,7 +161,8 @@ impl ClusterMeshWorker {
                                         Some(*duration_secs),
                                         Some(&comment),
                                         None,
-                                    ).await;
+                                    )
+                                    .await;
                                 }
 
                                 bus_recv.publish(SecurityEvent::cluster_sync(
@@ -151,13 +171,36 @@ impl ClusterMeshWorker {
                                     format!("temp_ban ({}s, service: {})", duration_secs, service),
                                 ));
                             }
-                            ClusterAction::PermanentBan { ip, service, ports, ban_count, reason } => {
+                            ClusterAction::PermanentBan {
+                                ip,
+                                service,
+                                ports,
+                                ban_count,
+                                reason,
+                            } => {
                                 let ip_str = ip.to_string();
-                                let comment = format!("Cluster permanent ban from {} ({})", msg.node_id, reason);
-                                let _ = IpSetManager::remove_ip(&backend_recv, &table_recv, &ip_str, SetKind::TempDeny, None).await;
+                                let comment = format!(
+                                    "Cluster permanent ban from {} ({})",
+                                    msg.node_id, reason
+                                );
+                                let _ = IpSetManager::remove_ip(
+                                    &backend_recv,
+                                    &table_recv,
+                                    &ip_str,
+                                    SetKind::TempDeny,
+                                    None,
+                                )
+                                .await;
                                 if !ports.is_empty() {
                                     for &p in ports {
-                                        let _ = IpSetManager::remove_port_ban(&backend_recv, &table_recv, *ip, p, false).await;
+                                        let _ = IpSetManager::remove_port_ban(
+                                            &backend_recv,
+                                            &table_recv,
+                                            *ip,
+                                            p,
+                                            false,
+                                        )
+                                        .await;
                                     }
                                 }
                                 let _ = IpSetManager::add_ip(
@@ -168,18 +211,36 @@ impl ClusterMeshWorker {
                                     None,
                                     Some(&comment),
                                     deny_file_recv.as_deref(),
-                                ).await;
+                                )
+                                .await;
 
                                 bus_recv.publish(SecurityEvent::cluster_sync(
                                     &msg.node_id,
                                     *ip,
-                                    format!("permanent_ban (count: {}, service: {})", ban_count, service),
+                                    format!(
+                                        "permanent_ban (count: {}, service: {})",
+                                        ban_count, service
+                                    ),
                                 ));
                             }
                             ClusterAction::Unban { ip, reason } => {
                                 let ip_str = ip.to_string();
-                                let _ = IpSetManager::remove_ip(&backend_recv, &table_recv, &ip_str, SetKind::TempDeny, None).await;
-                                let _ = IpSetManager::remove_ip(&backend_recv, &table_recv, &ip_str, SetKind::Deny, deny_file_recv.as_deref()).await;
+                                let _ = IpSetManager::remove_ip(
+                                    &backend_recv,
+                                    &table_recv,
+                                    &ip_str,
+                                    SetKind::TempDeny,
+                                    None,
+                                )
+                                .await;
+                                let _ = IpSetManager::remove_ip(
+                                    &backend_recv,
+                                    &table_recv,
+                                    &ip_str,
+                                    SetKind::Deny,
+                                    deny_file_recv.as_deref(),
+                                )
+                                .await;
 
                                 bus_recv.publish(SecurityEvent::cluster_sync(
                                     &msg.node_id,

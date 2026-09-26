@@ -120,7 +120,8 @@ impl KnockTracker {
 
     fn cleanup_expired(&mut self, now: Instant) {
         let window = self.window;
-        self.states.retain(|_, state| now.duration_since(state.last_knock) <= window);
+        self.states
+            .retain(|_, state| now.duration_since(state.last_knock) <= window);
     }
 }
 
@@ -303,7 +304,10 @@ impl PortKnockingWorker {
                 ));
             }
             KnockResult::Reset => {
-                debug!("Knock sequence reset for {} on service '{}'", ip, service_name);
+                debug!(
+                    "Knock sequence reset for {} on service '{}'",
+                    ip, service_name
+                );
             }
             KnockResult::Ignored => {}
         }

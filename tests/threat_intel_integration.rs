@@ -82,7 +82,6 @@ struct MockHttpServer {
     status_code: Arc<tokio::sync::RwLock<u16>>,
 }
 
-
 impl MockHttpServer {
     pub async fn start(initial_content: String) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -143,7 +142,13 @@ invalid_token
 "#;
 
     let server = MockHttpServer::start(mock_feed_data.to_string()).await;
-    let cache_file = std::env::temp_dir().join(format!("fwbull_test_threat_{}.cache", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let cache_file = std::env::temp_dir().join(format!(
+        "fwbull_test_threat_{}.cache",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
 
     let mut config = FwConfig::default();
     config.threat_intel.enabled = true;
@@ -159,6 +164,7 @@ invalid_token
         config.threat_intel.clone(),
         backend.clone(),
         config.network.table_name.clone(),
+        config.lists.allow_ips.clone(),
         None,
     );
 
@@ -186,7 +192,13 @@ invalid_token
 async fn test_threat_intel_circuit_breaker_preserves_cache_on_error() {
     let mock_feed_data = "192.0.2.0/24\n";
     let server = MockHttpServer::start(mock_feed_data.to_string()).await;
-    let cache_file = std::env::temp_dir().join(format!("fwbull_test_threat_cb_{}.cache", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let cache_file = std::env::temp_dir().join(format!(
+        "fwbull_test_threat_cb_{}.cache",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
 
     let mut config = FwConfig::default();
     config.threat_intel.enabled = true;
@@ -202,6 +214,7 @@ async fn test_threat_intel_circuit_breaker_preserves_cache_on_error() {
         config.threat_intel.clone(),
         backend.clone(),
         config.network.table_name.clone(),
+        config.lists.allow_ips.clone(),
         None,
     );
 
@@ -224,7 +237,13 @@ async fn test_threat_intel_circuit_breaker_preserves_cache_on_error() {
 async fn test_cli_threat_status_and_sync() {
     let mut config = FwConfig::default();
     config.threat_intel.enabled = true;
-    let cache_file = std::env::temp_dir().join(format!("fwbull_test_cli_threat_{}.cache", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let cache_file = std::env::temp_dir().join(format!(
+        "fwbull_test_cli_threat_{}.cache",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     config.threat_intel.cache_path = cache_file.to_string_lossy().to_string();
 
     let server = MockHttpServer::start("198.51.100.128/25\n".to_string()).await;
@@ -240,11 +259,120 @@ async fn test_cli_threat_status_and_sync() {
     fwbull::cli::threat::handle_threat_status(&config).unwrap();
 
     // Test CLI sync
-    fwbull::cli::threat::handle_threat_sync(&backend, &config).await.unwrap();
+    fwbull::cli::threat::handle_threat_sync(&backend, &config)
+        .await
+        .unwrap();
 
     // Test CLI status after sync
     fwbull::cli::threat::handle_threat_status(&config).unwrap();
 
     assert!(cache_file.exists());
     let _ = fs::remove_file(&cache_file);
+}
+
+#[tokio::test]
+async fn test_threat_intel_discards_bogons_and_allowlist() {
+    let mock_feed_data = r#"
+# Malicious feed containing dangerous bogons and default routes
+0.0.0.0/0
+::/0
+127.0.0.1/32
+127.0.0.0/8
+169.254.10.20/32
+::1/128
+fe80::1/64
+10.0.0.1/32
+198.51.100.0/24
+"#;
+
+    let server = MockHttpServer::start(mock_feed_data.to_string()).await;
+    let cache_file = std::env::temp_dir().join(format!(
+        "fwbull_test_threat_bogon_{}.cache",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+
+    let mut config = FwConfig::default();
+    config.threat_intel.enabled = true;
+    config.threat_intel.cache_path = cache_file.to_string_lossy().to_string();
+    config.lists.allow_ips = vec!["10.0.0.1/32".parse().unwrap()];
+    config.threat_intel.feeds = vec![FeedConfig {
+        name: "bogon-feed".to_string(),
+        url: format!("{}/feed.txt", server.base_url),
+        enabled: true,
+    }];
+
+    let backend = MockBackend::default();
+    let worker = FeedSyncWorker::new(
+        config.threat_intel.clone(),
+        backend.clone(),
+        config.network.table_name.clone(),
+        config.lists.allow_ips.clone(),
+        None,
+    );
+
+    let (v4_count, v6_count) = worker.sync_feeds().await.unwrap();
+    // Only 198.51.100.0/24 should be accepted. All bogons, default routes, loopback, link-local, and 10.0.0.1/32 are discarded.
+    assert_eq!(v4_count, 1);
+    assert_eq!(v6_count, 0);
+
+    let (cached_v4, cached_v6, _) = ThreatCache::load_from_cache(&cache_file).unwrap();
+    assert_eq!(cached_v4.len(), 1);
+    assert_eq!(
+        cached_v4[0],
+        "198.51.100.0/24".parse::<ipnet::IpNet>().unwrap()
+    );
+    assert_eq!(cached_v6.len(), 0);
+
+    let _ = fs::remove_file(&cache_file);
+}
+
+#[tokio::test]
+async fn test_threat_intel_feed_size_limit_exceeded() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let oversized_url = format!("http://127.0.0.1:{}/oversized.txt", port);
+
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                // Return Content-Length of 25MB (exceeding 20MB limit)
+                let header = "HTTP/1.1 200 OK\r\nContent-Length: 26214400\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n";
+                let _ = socket.write_all(header.as_bytes()).await;
+            });
+        }
+    });
+
+    let mut config = FwConfig::default();
+    config.threat_intel.enabled = true;
+    let cache_file = std::env::temp_dir().join(format!(
+        "fwbull_test_oversized_{}.cache",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    config.threat_intel.cache_path = cache_file.to_string_lossy().to_string();
+    config.threat_intel.feeds = vec![FeedConfig {
+        name: "oversized-feed".to_string(),
+        url: oversized_url,
+        enabled: true,
+    }];
+
+    let backend = MockBackend::default();
+    let worker = FeedSyncWorker::new(
+        config.threat_intel.clone(),
+        backend.clone(),
+        config.network.table_name.clone(),
+        config.lists.allow_ips.clone(),
+        None,
+    );
+
+    // Should abort download due to oversized header, circuit breaker trips with 0 subnets downloaded
+    let res = worker.sync_feeds().await;
+    assert!(res.is_err());
 }

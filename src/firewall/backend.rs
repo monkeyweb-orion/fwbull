@@ -39,12 +39,8 @@ pub trait FirewallBackend: Send + Sync {
         set_name: &str,
         element: &str,
     ) -> Result<CommandOutput>;
-    async fn list_set(
-        &self,
-        family: &str,
-        table_name: &str,
-        set_name: &str,
-    ) -> Result<Vec<String>>;
+    async fn list_set(&self, family: &str, table_name: &str, set_name: &str)
+        -> Result<Vec<String>>;
 
     /// List active nftables ruleset in the kernel for a table or specific chain
     async fn list_table(
@@ -70,7 +66,9 @@ pub trait FirewallBackend: Send + Sync {
         config: &crate::config::FwConfig,
         geoip_db: &crate::firewall::geoip::GeoIpDatabase,
     ) -> Result<CommandOutput> {
-        let transaction = crate::firewall::ruleset::RulesetBuilder::build_geoip_reload_transaction(config, geoip_db);
+        let transaction = crate::firewall::ruleset::RulesetBuilder::build_geoip_reload_transaction(
+            config, geoip_db,
+        );
         if transaction.trim().is_empty() {
             return Ok(CommandOutput {
                 success: true,
@@ -89,11 +87,10 @@ pub trait FirewallBackend: Send + Sync {
         v4_subnets: &[ipnet::Ipv4Net],
         v6_subnets: &[ipnet::Ipv6Net],
     ) -> Result<CommandOutput> {
-        let transaction = crate::firewall::ruleset::RulesetBuilder::build_cloudflare_origin_reload_transaction(
-            config,
-            v4_subnets,
-            v6_subnets,
-        );
+        let transaction =
+            crate::firewall::ruleset::RulesetBuilder::build_cloudflare_origin_reload_transaction(
+                config, v4_subnets, v6_subnets,
+            );
         if transaction.trim().is_empty() {
             return Ok(CommandOutput {
                 success: true,
@@ -121,6 +118,26 @@ impl Default for NftablesBackend {
     }
 }
 
+/// Sanitizes a comment string intended for nftables commands, stripping
+/// syntax control characters, quotes, and newlines, and capping length to 128 characters.
+pub fn sanitize_nft_comment(comment: &str) -> String {
+    let sanitized: String = comment
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '.' || *c == '-' || *c == '_')
+        .take(128)
+        .collect();
+    let words: Vec<&str> = sanitized.split_whitespace().collect();
+    words.join(" ")
+}
+
+/// Validates that an element string contains only characters expected for IP / CIDR / service sets
+pub fn is_valid_set_element(elem: &str) -> bool {
+    !elem.trim().is_empty()
+        && elem
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == ':' || c == '/' || c == ' ')
+}
+
 #[async_trait]
 impl FirewallBackend for NftablesBackend {
     async fn apply_ruleset(&self, ruleset: &str) -> Result<CommandOutput> {
@@ -140,7 +157,10 @@ impl FirewallBackend for NftablesBackend {
                 .context("Failed to write ruleset to nft stdin")?;
         }
 
-        let output = child.wait_with_output().await.context("Failed to wait on 'nft'")?;
+        let output = child
+            .wait_with_output()
+            .await
+            .context("Failed to wait on 'nft'")?;
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
 
@@ -186,15 +206,25 @@ impl FirewallBackend for NftablesBackend {
         timeout_secs: Option<u64>,
         comment: Option<&str>,
     ) -> Result<CommandOutput> {
+        if !is_valid_set_element(element) {
+            bail!("Invalid characters in nftables set element: {}", element);
+        }
+
         let mut elem_clause = element.to_string();
         if let Some(t) = timeout_secs {
             elem_clause.push_str(&format!(" timeout {}s", t));
         }
         if let Some(c) = comment {
-            elem_clause.push_str(&format!(" comment \"{}\"", c));
+            let clean = sanitize_nft_comment(c);
+            if !clean.is_empty() {
+                elem_clause.push_str(&format!(" comment \"{}\"", clean));
+            }
         }
 
-        let cmd_arg = format!("add element {} {} {} {{ {} }}", family, table_name, set_name, elem_clause);
+        let cmd_arg = format!(
+            "add element {} {} {} {{ {} }}",
+            family, table_name, set_name, elem_clause
+        );
         let output = Command::new("nft")
             .args(["-e", &cmd_arg])
             .output()
@@ -221,7 +251,14 @@ impl FirewallBackend for NftablesBackend {
         set_name: &str,
         element: &str,
     ) -> Result<CommandOutput> {
-        let cmd_arg = format!("delete element {} {} {} {{ {} }}", family, table_name, set_name, element);
+        if !is_valid_set_element(element) {
+            bail!("Invalid characters in nftables set element: {}", element);
+        }
+
+        let cmd_arg = format!(
+            "delete element {} {} {} {{ {} }}",
+            family, table_name, set_name, element
+        );
         let output = Command::new("nft")
             .args(["-e", &cmd_arg])
             .output()
@@ -264,7 +301,10 @@ impl FirewallBackend for NftablesBackend {
                                     if let Some(s) = e.as_str() {
                                         Some(s.to_string())
                                     } else if let Some(elem_obj) = e.get("elem") {
-                                        elem_obj.get("val").and_then(|v| v.as_str()).map(|s| s.to_string())
+                                        elem_obj
+                                            .get("val")
+                                            .and_then(|v| v.as_str())
+                                            .map(|s| s.to_string())
                                     } else {
                                         None
                                     }
@@ -302,10 +342,7 @@ impl FirewallBackend for NftablesBackend {
             cmd.args(["table", family, table_name]);
         }
 
-        let output = cmd
-            .output()
-            .await
-            .context("Failed to execute 'nft list'")?;
+        let output = cmd.output().await.context("Failed to execute 'nft list'")?;
 
         Ok(CommandOutput {
             success: output.status.success(),
@@ -313,5 +350,40 @@ impl FirewallBackend for NftablesBackend {
             stderr: String::from_utf8_lossy(&output.stderr).to_string(),
             status_code: output.status.code(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sanitize_nft_comment() {
+        assert_eq!(sanitize_nft_comment("Simple comment"), "Simple comment");
+        assert_eq!(
+            sanitize_nft_comment("attacker\" } ; drop #"),
+            "attacker drop"
+        );
+        assert_eq!(
+            sanitize_nft_comment("line1\nline2\rline3"),
+            "line1line2line3"
+        );
+        assert_eq!(sanitize_nft_comment("hello'world"), "helloworld");
+
+        // Caps to 128 chars
+        let long_comment = "a".repeat(200);
+        let sanitized = sanitize_nft_comment(&long_comment);
+        assert_eq!(sanitized.len(), 128);
+    }
+
+    #[test]
+    fn test_is_valid_set_element() {
+        assert!(is_valid_set_element("192.0.2.1"));
+        assert!(is_valid_set_element("192.0.2.0/24"));
+        assert!(is_valid_set_element("2001:db8::1"));
+        assert!(is_valid_set_element("192.0.2.1 . 80"));
+        assert!(!is_valid_set_element("192.0.2.1; drop table"));
+        assert!(!is_valid_set_element("192.0.2.1\n"));
+        assert!(!is_valid_set_element(""));
     }
 }

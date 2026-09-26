@@ -19,6 +19,7 @@ pub struct ProcessAnomaly {
     pub uid: u32,
     pub reason: String,
     pub is_deleted: bool,
+    pub starttime: Option<u64>,
 }
 
 /// Helper to check if a path matches a wildcard pattern (e.g. `/usr/libexec/*`)
@@ -119,6 +120,10 @@ pub fn inspect_process(
         return None;
     }
 
+    // Read starttime from /proc/<pid>/stat for PID recycling verification
+    let starttime =
+        crate::audit::procwatch::read_stat_runtime_and_starttime(pid, 0).map(|(_, ticks)| ticks);
+
     // Check 1: Forbidden execution directory
     if let Some(forbidden) = is_in_forbidden_dir(&clean_exe_path, &config.forbidden_paths) {
         let cmdline = read_cmdline(pid);
@@ -126,11 +131,16 @@ pub fn inspect_process(
             pid,
             name: exe_name,
             exe_path: exe_path_str,
-            cmdline: if cmdline.is_empty() { clean_exe_path } else { cmdline },
+            cmdline: if cmdline.is_empty() {
+                clean_exe_path
+            } else {
+                cmdline
+            },
             username,
             uid,
             reason: format!("Binary executed from forbidden directory '{}'", forbidden),
             is_deleted,
+            starttime,
         });
     }
 
@@ -141,11 +151,16 @@ pub fn inspect_process(
             pid,
             name: exe_name,
             exe_path: exe_path_str,
-            cmdline: if cmdline.is_empty() { clean_exe_path } else { cmdline },
+            cmdline: if cmdline.is_empty() {
+                clean_exe_path
+            } else {
+                cmdline
+            },
             username,
             uid,
             reason: "Process running from deleted executable on disk".to_string(),
             is_deleted: true,
+            starttime,
         });
     }
 
@@ -158,8 +173,14 @@ mod tests {
 
     #[test]
     fn test_matches_glob_or_prefix() {
-        assert!(matches_glob_or_prefix("/usr/libexec/myservice", "/usr/libexec/*"));
-        assert!(matches_glob_or_prefix("/usr/libexec/myservice", "/usr/libexec/myservice"));
+        assert!(matches_glob_or_prefix(
+            "/usr/libexec/myservice",
+            "/usr/libexec/*"
+        ));
+        assert!(matches_glob_or_prefix(
+            "/usr/libexec/myservice",
+            "/usr/libexec/myservice"
+        ));
         assert!(!matches_glob_or_prefix("/bin/myservice", "/usr/libexec/*"));
     }
 
@@ -172,10 +193,22 @@ mod tests {
             "/run/user".to_string(),
         ];
 
-        assert_eq!(is_in_forbidden_dir("/tmp/malware", &forbidden), Some("/tmp".to_string()));
-        assert_eq!(is_in_forbidden_dir("/dev/shm/hidden", &forbidden), Some("/dev/shm".to_string()));
-        assert_eq!(is_in_forbidden_dir("/var/tmp/script.sh", &forbidden), Some("/var/tmp".to_string()));
-        assert_eq!(is_in_forbidden_dir("/run/user/1000/app", &forbidden), Some("/run/user".to_string()));
+        assert_eq!(
+            is_in_forbidden_dir("/tmp/malware", &forbidden),
+            Some("/tmp".to_string())
+        );
+        assert_eq!(
+            is_in_forbidden_dir("/dev/shm/hidden", &forbidden),
+            Some("/dev/shm".to_string())
+        );
+        assert_eq!(
+            is_in_forbidden_dir("/var/tmp/script.sh", &forbidden),
+            Some("/var/tmp".to_string())
+        );
+        assert_eq!(
+            is_in_forbidden_dir("/run/user/1000/app", &forbidden),
+            Some("/run/user".to_string())
+        );
 
         assert_eq!(is_in_forbidden_dir("/usr/bin/nginx", &forbidden), None);
         assert_eq!(is_in_forbidden_dir("/usr/local/bin/app", &forbidden), None);
@@ -191,17 +224,46 @@ mod tests {
         };
 
         // Whitelisted user
-        assert!(is_whitelisted("/tmp/anything", "anything", "root", 0, &config));
-        assert!(is_whitelisted("/tmp/anything", "anything", "mysql", 999, &config));
+        assert!(is_whitelisted(
+            "/tmp/anything",
+            "anything",
+            "root",
+            0,
+            &config
+        ));
+        assert!(is_whitelisted(
+            "/tmp/anything",
+            "anything",
+            "mysql",
+            999,
+            &config
+        ));
 
         // Whitelisted executable name
-        assert!(is_whitelisted("/tmp/custom_daemon", "custom_daemon", "nobody", 65534, &config));
+        assert!(is_whitelisted(
+            "/tmp/custom_daemon",
+            "custom_daemon",
+            "nobody",
+            65534,
+            &config
+        ));
 
         // Whitelisted path
-        assert!(is_whitelisted("/opt/custom/service", "service", "nobody", 65534, &config));
+        assert!(is_whitelisted(
+            "/opt/custom/service",
+            "service",
+            "nobody",
+            65534,
+            &config
+        ));
 
         // Not whitelisted
-        assert!(!is_whitelisted("/tmp/evil", "evil", "www-data", 33, &config));
+        assert!(!is_whitelisted(
+            "/tmp/evil",
+            "evil",
+            "www-data",
+            33,
+            &config
+        ));
     }
 }
-

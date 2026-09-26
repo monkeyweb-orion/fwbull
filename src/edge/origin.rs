@@ -213,7 +213,10 @@ impl CloudflareOriginSyncer {
                     return (v4, v6);
                 }
                 Err(e) => {
-                    warn!("Failed to fetch live Cloudflare subnets: {}. Falling back to cache.", e);
+                    warn!(
+                        "Failed to fetch live Cloudflare subnets: {}. Falling back to cache.",
+                        e
+                    );
                 }
             }
         }
@@ -221,23 +224,35 @@ impl CloudflareOriginSyncer {
         match self.load_cached_subnets() {
             Ok((v4, v6)) => (v4, v6),
             Err(e) => {
-                warn!("Failed to load cached Cloudflare subnets: {}. Using embedded fallback CIDRs.", e);
+                warn!(
+                    "Failed to load cached Cloudflare subnets: {}. Using embedded fallback CIDRs.",
+                    e
+                );
                 Self::get_embedded_fallback_subnets()
             }
         }
     }
 
     /// Synchronize Cloudflare proxy subnets directly to the firewall sets
-    pub async fn sync_to_firewall<B: FirewallBackend>(&self, fw_config: &FwConfig, backend: &B) -> Result<()> {
+    pub async fn sync_to_firewall<B: FirewallBackend>(
+        &self,
+        fw_config: &FwConfig,
+        backend: &B,
+    ) -> Result<()> {
         let (v4, v6) = self.get_subnets().await;
         info!(
             "Reloading Cloudflare origin protection sets with {} IPv4 and {} IPv6 subnets...",
             v4.len(),
             v6.len()
         );
-        let res = backend.reload_cloudflare_origin_sets(fw_config, &v4, &v6).await?;
+        let res = backend
+            .reload_cloudflare_origin_sets(fw_config, &v4, &v6)
+            .await?;
         if !res.success {
-            anyhow::bail!("Firewall returned error updating cf_proxies sets: {}", res.stderr);
+            anyhow::bail!(
+                "Firewall returned error updating cf_proxies sets: {}",
+                res.stderr
+            );
         }
         info!("Cloudflare origin protection sets updated successfully.");
         Ok(())
@@ -311,7 +326,9 @@ mod tests {
         let syncer = CloudflareOriginSyncer::new(config);
         let (v4_orig, v6_orig) = CloudflareOriginSyncer::get_embedded_fallback_subnets();
 
-        syncer.save_cached_subnets(&v4_orig, &v6_orig).expect("failed to save cache");
+        syncer
+            .save_cached_subnets(&v4_orig, &v6_orig)
+            .expect("failed to save cache");
         assert!(cache_file.exists());
 
         let (v4_loaded, v6_loaded) = syncer.load_cached_subnets().expect("failed to load cache");

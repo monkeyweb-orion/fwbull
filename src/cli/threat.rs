@@ -102,9 +102,16 @@ pub fn handle_threat_status(config: &FwConfig) -> Result<()> {
     let total_feeds = config.threat_intel.feeds.len();
 
     println!("--------------------------------------------------");
-    println!("Configured Feeds:   {}/{} enabled", enabled_feeds, total_feeds);
+    println!(
+        "Configured Feeds:   {}/{} enabled",
+        enabled_feeds, total_feeds
+    );
     for feed in &config.threat_intel.feeds {
-        let mark = if feed.enabled { "✓ [ENABLED] " } else { "✗ [DISABLED]" };
+        let mark = if feed.enabled {
+            "✓ [ENABLED] "
+        } else {
+            "✗ [DISABLED]"
+        };
         println!("  {} {:<16} -> {}", mark, feed.name, feed.url);
     }
 
@@ -126,9 +133,15 @@ pub fn handle_threat_status(config: &FwConfig) -> Result<()> {
 }
 
 /// Executes the `fwbull threat sync` subcommand.
-pub async fn handle_threat_sync<B: FirewallBackend + Clone>(backend: &B, config: &FwConfig) -> Result<()> {
+pub async fn handle_threat_sync<B: FirewallBackend + Clone>(
+    backend: &B,
+    config: &FwConfig,
+) -> Result<()> {
     println!("=== fwbull Threat Intelligence Synchronization ===");
-    println!("Sync Interval:   {}s", config.threat_intel.sync_interval_secs);
+    println!(
+        "Sync Interval:   {}s",
+        config.threat_intel.sync_interval_secs
+    );
     println!("Cache Path:      {}", config.threat_intel.cache_path());
     println!("--------------------------------------------------");
 
@@ -153,6 +166,7 @@ pub async fn handle_threat_sync<B: FirewallBackend + Clone>(backend: &B, config:
         config.threat_intel.clone(),
         backend.clone(),
         config.network.table_name.clone(),
+        config.lists.allow_ips.clone(),
         None,
     );
 
@@ -162,8 +176,14 @@ pub async fn handle_threat_sync<B: FirewallBackend + Clone>(backend: &B, config:
             println!("✓ Synchronization completed successfully!");
             println!("  Active IPv4 Subnets in Kernel: {:>6}", v4_count);
             println!("  Active IPv6 Subnets in Kernel: {:>6}", v6_count);
-            println!("  Total Protected Subnets:       {:>6}", v4_count + v6_count);
-            println!("  Disk Cache Saved to:           {}", config.threat_intel.cache_path());
+            println!(
+                "  Total Protected Subnets:       {:>6}",
+                v4_count + v6_count
+            );
+            println!(
+                "  Disk Cache Saved to:           {}",
+                config.threat_intel.cache_path()
+            );
         }
         Err(e) => {
             eprintln!("--------------------------------------------------");
@@ -171,7 +191,6 @@ pub async fn handle_threat_sync<B: FirewallBackend + Clone>(backend: &B, config:
             anyhow::bail!("Threat intel sync failed: {}", e);
         }
     }
-
 
     Ok(())
 }

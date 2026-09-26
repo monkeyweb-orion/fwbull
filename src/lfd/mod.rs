@@ -5,8 +5,8 @@
  */
 
 pub mod detector;
+pub mod dyndns;
+pub mod escalation;
+pub mod ignore;
 pub mod tracker;
 pub mod watcher;
-pub mod ignore;
-pub mod escalation;
-pub mod dyndns;

@@ -61,7 +61,14 @@ impl IpSetManager {
 
         // Add to active nftables set
         backend
-            .add_set_element("inet", table_name, set_name, &ipnet.to_string(), timeout_secs, comment)
+            .add_set_element(
+                "inet",
+                table_name,
+                set_name,
+                &ipnet.to_string(),
+                timeout_secs,
+                comment,
+            )
             .await
             .with_context(|| format!("Failed to add {} to nftables set {}", ipnet, set_name))?;
 
@@ -99,7 +106,9 @@ impl IpSetManager {
         backend
             .delete_set_element("inet", table_name, set_name, &ipnet.to_string())
             .await
-            .with_context(|| format!("Failed to remove {} from nftables set {}", ipnet, set_name))?;
+            .with_context(|| {
+                format!("Failed to remove {} from nftables set {}", ipnet, set_name)
+            })?;
 
         if let Some(file_path) = persist_file {
             Self::remove_from_file(file_path, &ipnet.to_string())?;
@@ -127,9 +136,18 @@ impl IpSetManager {
         };
         let element = format!("{} . {}", ip, port);
         backend
-            .add_set_element("inet", table_name, set_name, &element, timeout_secs, comment)
+            .add_set_element(
+                "inet",
+                table_name,
+                set_name,
+                &element,
+                timeout_secs,
+                comment,
+            )
             .await
-            .with_context(|| format!("Failed to add {}:{} to nftables set {}", ip, port, set_name))?;
+            .with_context(|| {
+                format!("Failed to add {}:{} to nftables set {}", ip, port, set_name)
+            })?;
         Ok(())
     }
 
@@ -152,7 +170,12 @@ impl IpSetManager {
         backend
             .delete_set_element("inet", table_name, set_name, &element)
             .await
-            .with_context(|| format!("Failed to remove {}:{} from nftables set {}", ip, port, set_name))?;
+            .with_context(|| {
+                format!(
+                    "Failed to remove {}:{} from nftables set {}",
+                    ip, port, set_name
+                )
+            })?;
         Ok(())
     }
 
@@ -164,7 +187,12 @@ impl IpSetManager {
             .with_context(|| format!("Failed to open list file {:?}", path))?;
 
         if let Some(c) = comment {
-            writeln!(file, "{} # {}", ip_str, c)?;
+            let clean = crate::firewall::backend::sanitize_nft_comment(c);
+            if !clean.is_empty() {
+                writeln!(file, "{} # {}", ip_str, clean)?;
+            } else {
+                writeln!(file, "{}", ip_str)?;
+            }
         } else {
             writeln!(file, "{}", ip_str)?;
         }
@@ -185,7 +213,10 @@ impl IpSetManager {
             })
             .collect();
 
-        fs::write(path, lines.join("\n") + if lines.is_empty() { "" } else { "\n" })?;
+        fs::write(
+            path,
+            lines.join("\n") + if lines.is_empty() { "" } else { "\n" },
+        )?;
         Ok(())
     }
 }
@@ -214,10 +245,20 @@ mod tests {
     #[async_trait]
     impl FirewallBackend for MockBackend {
         async fn apply_ruleset(&self, _ruleset: &str) -> Result<CommandOutput> {
-            Ok(CommandOutput { success: true, stdout: "".into(), stderr: "".into(), status_code: Some(0) })
+            Ok(CommandOutput {
+                success: true,
+                stdout: "".into(),
+                stderr: "".into(),
+                status_code: Some(0),
+            })
         }
         async fn delete_table(&self, _family: &str, _table: &str) -> Result<CommandOutput> {
-            Ok(CommandOutput { success: true, stdout: "".into(), stderr: "".into(), status_code: Some(0) })
+            Ok(CommandOutput {
+                success: true,
+                stdout: "".into(),
+                stderr: "".into(),
+                status_code: Some(0),
+            })
         }
         async fn table_exists(&self, _family: &str, _table: &str) -> Result<bool> {
             Ok(true)
@@ -231,8 +272,17 @@ mod tests {
             timeout_secs: Option<u64>,
             _comment: Option<&str>,
         ) -> Result<CommandOutput> {
-            self.added.lock().unwrap().push((set_name.to_string(), element.to_string(), timeout_secs));
-            Ok(CommandOutput { success: true, stdout: "".into(), stderr: "".into(), status_code: Some(0) })
+            self.added.lock().unwrap().push((
+                set_name.to_string(),
+                element.to_string(),
+                timeout_secs,
+            ));
+            Ok(CommandOutput {
+                success: true,
+                stdout: "".into(),
+                stderr: "".into(),
+                status_code: Some(0),
+            })
         }
         async fn delete_set_element(
             &self,
@@ -241,8 +291,16 @@ mod tests {
             set_name: &str,
             element: &str,
         ) -> Result<CommandOutput> {
-            self.deleted.lock().unwrap().push((set_name.to_string(), element.to_string()));
-            Ok(CommandOutput { success: true, stdout: "".into(), stderr: "".into(), status_code: Some(0) })
+            self.deleted
+                .lock()
+                .unwrap()
+                .push((set_name.to_string(), element.to_string()));
+            Ok(CommandOutput {
+                success: true,
+                stdout: "".into(),
+                stderr: "".into(),
+                status_code: Some(0),
+            })
         }
         async fn list_set(&self, _f: &str, _t: &str, _s: &str) -> Result<Vec<String>> {
             Ok(vec![])
@@ -252,9 +310,17 @@ mod tests {
     #[tokio::test]
     async fn test_add_and_remove_ip() {
         let mock = MockBackend::new();
-        IpSetManager::add_ip(&mock, "fwbull", "192.168.1.100", SetKind::Deny, None, Some("bad actor"), None)
-            .await
-            .unwrap();
+        IpSetManager::add_ip(
+            &mock,
+            "fwbull",
+            "192.168.1.100",
+            SetKind::Deny,
+            None,
+            Some("bad actor"),
+            None,
+        )
+        .await
+        .unwrap();
 
         {
             let added = mock.added.lock().unwrap();
@@ -277,9 +343,17 @@ mod tests {
     #[tokio::test]
     async fn test_temp_deny_timeout() {
         let mock = MockBackend::new();
-        IpSetManager::add_ip(&mock, "fwbull", "203.0.113.5", SetKind::TempDeny, Some(300), Some("brute force"), None)
-            .await
-            .unwrap();
+        IpSetManager::add_ip(
+            &mock,
+            "fwbull",
+            "203.0.113.5",
+            SetKind::TempDeny,
+            Some(300),
+            Some("brute force"),
+            None,
+        )
+        .await
+        .unwrap();
 
         let added = mock.added.lock().unwrap();
         assert_eq!(added.len(), 1);
@@ -292,9 +366,17 @@ mod tests {
     async fn test_port_ban() {
         let mock = MockBackend::new();
         let ip: std::net::IpAddr = "198.51.100.44".parse().unwrap();
-        IpSetManager::add_port_ban(&mock, "fwbull", ip, 22, false, Some(1800), Some("ssh brute"))
-            .await
-            .unwrap();
+        IpSetManager::add_port_ban(
+            &mock,
+            "fwbull",
+            ip,
+            22,
+            false,
+            Some(1800),
+            Some("ssh brute"),
+        )
+        .await
+        .unwrap();
 
         {
             let added = mock.added.lock().unwrap();

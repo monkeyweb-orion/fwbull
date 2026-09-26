@@ -66,8 +66,17 @@ mod tests {
         let mut escalator = BanEscalator::new(true, 3, Duration::from_secs(3600));
         let ip = IpAddr::from_str("198.51.100.9").unwrap();
 
-        assert_eq!(escalator.record_temp_ban(ip), EscalationAction::TempBan(1, 3));
-        assert_eq!(escalator.record_temp_ban(ip), EscalationAction::TempBan(2, 3));
-        assert_eq!(escalator.record_temp_ban(ip), EscalationAction::PermanentBan(3));
+        assert_eq!(
+            escalator.record_temp_ban(ip),
+            EscalationAction::TempBan(1, 3)
+        );
+        assert_eq!(
+            escalator.record_temp_ban(ip),
+            EscalationAction::TempBan(2, 3)
+        );
+        assert_eq!(
+            escalator.record_temp_ban(ip),
+            EscalationAction::PermanentBan(3)
+        );
     }
 }

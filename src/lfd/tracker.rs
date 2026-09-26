@@ -85,12 +85,21 @@ mod tests {
         let mut tracker = FailureTracker::new(3, Duration::from_secs(60));
         let ip = IpAddr::from_str("192.0.2.1").unwrap();
 
-        assert_eq!(tracker.record_failure(ip), TrackAction::UnderThreshold(1, 3));
-        assert_eq!(tracker.record_failure(ip), TrackAction::UnderThreshold(2, 3));
+        assert_eq!(
+            tracker.record_failure(ip),
+            TrackAction::UnderThreshold(1, 3)
+        );
+        assert_eq!(
+            tracker.record_failure(ip),
+            TrackAction::UnderThreshold(2, 3)
+        );
         assert_eq!(tracker.record_failure(ip), TrackAction::BanTriggered(3));
 
         // After ban triggered, counter resets
-        assert_eq!(tracker.record_failure(ip), TrackAction::UnderThreshold(1, 3));
+        assert_eq!(
+            tracker.record_failure(ip),
+            TrackAction::UnderThreshold(1, 3)
+        );
     }
 
     #[test]

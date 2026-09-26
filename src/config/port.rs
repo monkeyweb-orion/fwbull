@@ -28,7 +28,10 @@ pub struct PortRange {
 
 impl PortRange {
     pub const fn single(port: u16) -> Self {
-        Self { start: port, end: port }
+        Self {
+            start: port,
+            end: port,
+        }
     }
 
     pub fn range(start: u16, end: u16) -> Result<Self, PortRangeError> {
@@ -83,12 +86,21 @@ impl FromStr for PortRange {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let trimmed = s.trim();
-        if let Some((start_s, end_s)) = trimmed.split_once('-').or_else(|| trimmed.split_once(':')) {
-            let start = start_s.trim().parse::<u16>().map_err(|_| PortRangeError::InvalidFormat(s.to_string()))?;
-            let end = end_s.trim().parse::<u16>().map_err(|_| PortRangeError::InvalidFormat(s.to_string()))?;
+        if let Some((start_s, end_s)) = trimmed.split_once('-').or_else(|| trimmed.split_once(':'))
+        {
+            let start = start_s
+                .trim()
+                .parse::<u16>()
+                .map_err(|_| PortRangeError::InvalidFormat(s.to_string()))?;
+            let end = end_s
+                .trim()
+                .parse::<u16>()
+                .map_err(|_| PortRangeError::InvalidFormat(s.to_string()))?;
             PortRange::range(start, end)
         } else {
-            let port = trimmed.parse::<u16>().map_err(|_| PortRangeError::InvalidFormat(s.to_string()))?;
+            let port = trimmed
+                .parse::<u16>()
+                .map_err(|_| PortRangeError::InvalidFormat(s.to_string()))?;
             if port == 0 {
                 return Err(PortRangeError::OutOfRange(0));
             }

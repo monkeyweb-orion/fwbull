@@ -93,7 +93,10 @@ impl GeoIpDatabase {
     /// Retrieve all CIDR networks registered for a specific country code.
     pub fn get_cidrs(&self, country: &str) -> &[IpNet] {
         let code = country.trim().to_uppercase();
-        self.countries.get(&code).map(|v| v.as_slice()).unwrap_or(&[])
+        self.countries
+            .get(&code)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Retrieve combined CIDRs for multiple country codes.
@@ -139,27 +142,35 @@ impl GeoIpDatabase {
                         if let Ok(content) = fs::read_to_string(&path) {
                             let metadata = fs::metadata(&path).ok();
                             let modified = metadata.and_then(|m| m.modified().ok());
-                            let (v4_count, v6_count) = match GeoIpSyncer::validate_and_parse_cidrs(&content) {
-                                Ok((v4, v6)) => (v4.len(), v6.len()),
-                                Err(_) => {
-                                    let mut v4 = 0;
-                                    let mut v6 = 0;
-                                    for line in content.lines() {
-                                        let line = line.trim();
-                                        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
-                                            continue;
-                                        }
-                                        let token = line.split_whitespace().next().unwrap_or(line).trim_end_matches(',');
-                                        if let Ok(net) = IpNet::from_str(token) {
-                                            match net {
-                                                IpNet::V6(_) => v6 += 1,
-                                                IpNet::V4(_) => v4 += 1,
+                            let (v4_count, v6_count) =
+                                match GeoIpSyncer::validate_and_parse_cidrs(&content) {
+                                    Ok((v4, v6)) => (v4.len(), v6.len()),
+                                    Err(_) => {
+                                        let mut v4 = 0;
+                                        let mut v6 = 0;
+                                        for line in content.lines() {
+                                            let line = line.trim();
+                                            if line.is_empty()
+                                                || line.starts_with('#')
+                                                || line.starts_with(';')
+                                            {
+                                                continue;
+                                            }
+                                            let token = line
+                                                .split_whitespace()
+                                                .next()
+                                                .unwrap_or(line)
+                                                .trim_end_matches(',');
+                                            if let Ok(net) = IpNet::from_str(token) {
+                                                match net {
+                                                    IpNet::V6(_) => v6 += 1,
+                                                    IpNet::V4(_) => v4 += 1,
+                                                }
                                             }
                                         }
+                                        (v4, v6)
                                     }
-                                    (v4, v6)
-                                }
-                            };
+                                };
                             list.push(CountryZoneMetadata {
                                 country,
                                 v4_cidrs: v4_count,
@@ -234,11 +245,22 @@ impl GeoIpSyncer {
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
                 continue;
             }
-            let token = line.split_whitespace().next().unwrap_or(line).trim_end_matches(',');
+            let token = line
+                .split_whitespace()
+                .next()
+                .unwrap_or(line)
+                .trim_end_matches(',');
             match IpNet::from_str(token) {
                 Ok(IpNet::V4(net)) => v4.push(IpNet::V4(net)),
                 Ok(IpNet::V6(net)) => v6.push(IpNet::V6(net)),
-                Err(e) => return Err(format!("Line {}: invalid CIDR '{}' ({})", line_num + 1, token, e)),
+                Err(e) => {
+                    return Err(format!(
+                        "Line {}: invalid CIDR '{}' ({})",
+                        line_num + 1,
+                        token,
+                        e
+                    ))
+                }
             }
         }
 
@@ -246,7 +268,11 @@ impl GeoIpSyncer {
     }
 
     /// Writes content to `<dir>/<country>.zone` atomically via a temporary file.
-    pub fn write_zone_atomically<P: AsRef<Path>>(dir: P, country: &str, content: &str) -> std::io::Result<PathBuf> {
+    pub fn write_zone_atomically<P: AsRef<Path>>(
+        dir: P,
+        country: &str,
+        content: &str,
+    ) -> std::io::Result<PathBuf> {
         let dir_path = dir.as_ref();
         fs::create_dir_all(dir_path)?;
         let cc_lower = country.trim().to_lowercase();
@@ -260,7 +286,11 @@ impl GeoIpSyncer {
     }
 
     /// Fetches the raw text zone content for a country by evaluating a template URL containing `{cc}` / `{CC}`.
-    pub async fn fetch_zone_text(&self, url_template: &str, country: &str) -> anyhow::Result<String> {
+    pub async fn fetch_zone_text(
+        &self,
+        url_template: &str,
+        country: &str,
+    ) -> anyhow::Result<String> {
         let cc_lower = country.trim().to_lowercase();
         let cc_upper = country.trim().to_uppercase();
         let url = url_template
@@ -290,28 +320,26 @@ impl GeoIpSyncer {
 
         // 1. Fetch IPv4
         match self.fetch_zone_text(v4_url_template, &cc).await {
-            Ok(v4_text) => {
-                match Self::validate_and_parse_cidrs(&v4_text) {
-                    Ok((v4_nets, v6_nets)) => {
-                        total_v4 += v4_nets.len();
-                        total_v6 += v6_nets.len();
-                        combined_content.push_str(&format!("# GeoIP IPv4 for {}\n", cc));
-                        combined_content.push_str(&v4_text);
-                        if !combined_content.ends_with('\n') {
-                            combined_content.push('\n');
-                        }
-                    }
-                    Err(err) => {
-                        return SyncResult {
-                            country: cc,
-                            cidrs_v4_count: 0,
-                            cidrs_v6_count: 0,
-                            success: false,
-                            error: Some(format!("Invalid IPv4 CIDRs: {}", err)),
-                        };
+            Ok(v4_text) => match Self::validate_and_parse_cidrs(&v4_text) {
+                Ok((v4_nets, v6_nets)) => {
+                    total_v4 += v4_nets.len();
+                    total_v6 += v6_nets.len();
+                    combined_content.push_str(&format!("# GeoIP IPv4 for {}\n", cc));
+                    combined_content.push_str(&v4_text);
+                    if !combined_content.ends_with('\n') {
+                        combined_content.push('\n');
                     }
                 }
-            }
+                Err(err) => {
+                    return SyncResult {
+                        country: cc,
+                        cidrs_v4_count: 0,
+                        cidrs_v6_count: 0,
+                        success: false,
+                        error: Some(format!("Invalid IPv4 CIDRs: {}", err)),
+                    };
+                }
+            },
             Err(e) => {
                 return SyncResult {
                     country: cc,
@@ -369,7 +397,9 @@ impl GeoIpSyncer {
     ) -> Vec<SyncResult> {
         let mut results = Vec::new();
         for cc in countries {
-            let res = self.sync_country(cc, v4_url_template, v6_url_template, target_dir.as_ref()).await;
+            let res = self
+                .sync_country(cc, v4_url_template, v6_url_template, target_dir.as_ref())
+                .await;
             results.push(res);
         }
         results
@@ -439,7 +469,8 @@ mod tests {
 
     #[test]
     fn test_atomic_write_and_inspect_dir() {
-        let temp_dir = std::env::temp_dir().join(format!("fwbull_test_geoip_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("fwbull_test_geoip_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
 
         let br_content = "177.16.0.0/12\n186.192.0.0/11\n2804:100::/32\n";
@@ -467,7 +498,8 @@ mod tests {
 
     #[test]
     fn test_retention_of_existing_file_on_invalid_payload() {
-        let temp_dir = std::env::temp_dir().join(format!("fwbull_test_geoip_retain_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("fwbull_test_geoip_retain_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
 
         let initial_br = "177.16.0.0/12\n";

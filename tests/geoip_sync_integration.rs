@@ -141,7 +141,8 @@ async fn test_geoip_full_update_lifecycle_and_disk_replacement() {
     let initial_zone = "177.16.0.0/12\n186.192.0.0/11\n";
     let server = MockHttpServer::start(initial_zone.to_string()).await;
 
-    let test_dir = std::env::temp_dir().join(format!("fwbull_test_update_cycle_{}", std::process::id()));
+    let test_dir =
+        std::env::temp_dir().join(format!("fwbull_test_update_cycle_{}", std::process::id()));
     let _ = fs::remove_dir_all(&test_dir);
     fs::create_dir_all(&test_dir).unwrap();
 
@@ -149,7 +150,9 @@ async fn test_geoip_full_update_lifecycle_and_disk_replacement() {
     let v4_template = format!("{}/countries/{{cc}}.zone", server.base_url);
 
     // 1. Initial Download
-    let res1 = syncer.sync_country("BR", &v4_template, None, &test_dir).await;
+    let res1 = syncer
+        .sync_country("BR", &v4_template, None, &test_dir)
+        .await;
     assert!(res1.success);
     assert_eq!(res1.cidrs_v4_count, 2);
 
@@ -171,7 +174,9 @@ async fn test_geoip_full_update_lifecycle_and_disk_replacement() {
     server.set_content(updated_zone.to_string()).await;
 
     // 3. Trigger progressive update
-    let res2 = syncer.sync_country("BR", &v4_template, None, &test_dir).await;
+    let res2 = syncer
+        .sync_country("BR", &v4_template, None, &test_dir)
+        .await;
     assert!(res2.success);
     assert_eq!(res2.cidrs_v4_count, 4);
 
@@ -193,7 +198,8 @@ async fn test_geoip_resilience_preserves_disk_file_on_server_error() {
     let valid_zone = "177.16.0.0/12\n186.192.0.0/11\n";
     let server = MockHttpServer::start(valid_zone.to_string()).await;
 
-    let test_dir = std::env::temp_dir().join(format!("fwbull_test_resilience_{}", std::process::id()));
+    let test_dir =
+        std::env::temp_dir().join(format!("fwbull_test_resilience_{}", std::process::id()));
     let _ = fs::remove_dir_all(&test_dir);
     fs::create_dir_all(&test_dir).unwrap();
 
@@ -201,7 +207,9 @@ async fn test_geoip_resilience_preserves_disk_file_on_server_error() {
     let v4_template = format!("{}/countries/{{cc}}.zone", server.base_url);
 
     // 1. Initial valid download
-    let res = syncer.sync_country("BR", &v4_template, None, &test_dir).await;
+    let res = syncer
+        .sync_country("BR", &v4_template, None, &test_dir)
+        .await;
     assert!(res.success);
 
     let zone_file = test_dir.join("br.zone");
@@ -210,7 +218,9 @@ async fn test_geoip_resilience_preserves_disk_file_on_server_error() {
 
     // 2. Server triggers HTTP 500 error
     server.set_status(500).await;
-    let res_err = syncer.sync_country("BR", &v4_template, None, &test_dir).await;
+    let res_err = syncer
+        .sync_country("BR", &v4_template, None, &test_dir)
+        .await;
     assert!(!res_err.success);
     assert!(res_err.error.unwrap().contains("returned status 500"));
 
@@ -220,8 +230,12 @@ async fn test_geoip_resilience_preserves_disk_file_on_server_error() {
 
     // 3. Server returns 200 but corrupted HTML
     server.set_status(200).await;
-    server.set_content("<html><body>403 Forbidden - Cloudflare</body></html>".to_string()).await;
-    let res_corrupt = syncer.sync_country("BR", &v4_template, None, &test_dir).await;
+    server
+        .set_content("<html><body>403 Forbidden - Cloudflare</body></html>".to_string())
+        .await;
+    let res_corrupt = syncer
+        .sync_country("BR", &v4_template, None, &test_dir)
+        .await;
     assert!(!res_corrupt.success);
     assert!(res_corrupt.error.unwrap().contains("Invalid IPv4 CIDRs"));
 

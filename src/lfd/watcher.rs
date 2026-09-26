@@ -75,7 +75,10 @@ impl LogWatcher {
                     }
                 }
                 Err(e) => {
-                    warn!("Error reading log file {:?}: {}. Re-opening...", self.path, e);
+                    warn!(
+                        "Error reading log file {:?}: {}. Re-opening...",
+                        self.path, e
+                    );
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     if let Ok(new_file) = File::open(&self.path).await {
                         reader = BufReader::new(new_file);

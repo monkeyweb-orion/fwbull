@@ -217,14 +217,7 @@ impl ProcConnector {
             );
         }
 
-        let sent = unsafe {
-            libc::send(
-                fd,
-                buf.as_ptr() as *const libc::c_void,
-                buf.len(),
-                0,
-            )
-        };
+        let sent = unsafe { libc::send(fd, buf.as_ptr() as *const libc::c_void, buf.len(), 0) };
 
         if sent < 0 {
             Err(io::Error::last_os_error())
@@ -234,7 +227,11 @@ impl ProcConnector {
     }
 
     /// Poll the socket with a timeout and drain newly executed process PIDs
-    pub fn poll_and_recv_exec_pids(&self, out_pids: &mut Vec<u32>, timeout_ms: i32) -> io::Result<()> {
+    pub fn poll_and_recv_exec_pids(
+        &self,
+        out_pids: &mut Vec<u32>,
+        timeout_ms: i32,
+    ) -> io::Result<()> {
         out_pids.clear();
         let fd = self.raw.as_raw_fd();
 
@@ -279,7 +276,10 @@ impl ProcConnector {
                     return Err(err);
                 }
             } else if ret == 0 {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Netlink socket closed"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Netlink socket closed",
+                ));
             } else {
                 extract_exec_pids(&buf[..ret as usize], out_pids);
             }
@@ -292,14 +292,7 @@ impl ProcConnector {
     pub fn recv_events(&self, buf: &mut [u8]) -> io::Result<Vec<ProcessEvent>> {
         let fd = self.raw.as_raw_fd();
 
-        let ret = unsafe {
-            libc::recv(
-                fd,
-                buf.as_mut_ptr() as *mut libc::c_void,
-                buf.len(),
-                0,
-            )
-        };
+        let ret = unsafe { libc::recv(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
 
         if ret < 0 {
             let err = io::Error::last_os_error();
@@ -312,7 +305,10 @@ impl ProcConnector {
                 Err(err)
             }
         } else if ret == 0 {
-            Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Netlink socket closed"))
+            Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Netlink socket closed",
+            ))
         } else {
             Ok(parse_netlink_messages(&buf[..ret as usize]))
         }
@@ -343,9 +339,18 @@ pub fn extract_exec_pids(buf: &[u8], out_pids: &mut Vec<u32>) {
 
         let payload_offset = offset + nlmsg_hdr_len;
         if payload_offset + cn_msg_hdr_len <= offset + nlmsg_len {
-            let cn_idx = u32::from_ne_bytes(buf[payload_offset..payload_offset + 4].try_into().unwrap());
-            let cn_val = u32::from_ne_bytes(buf[payload_offset + 4..payload_offset + 8].try_into().unwrap());
-            let cn_data_len = u16::from_ne_bytes(buf[payload_offset + 16..payload_offset + 18].try_into().unwrap()) as usize;
+            let cn_idx =
+                u32::from_ne_bytes(buf[payload_offset..payload_offset + 4].try_into().unwrap());
+            let cn_val = u32::from_ne_bytes(
+                buf[payload_offset + 4..payload_offset + 8]
+                    .try_into()
+                    .unwrap(),
+            );
+            let cn_data_len = u16::from_ne_bytes(
+                buf[payload_offset + 16..payload_offset + 18]
+                    .try_into()
+                    .unwrap(),
+            ) as usize;
 
             if cn_idx == CN_IDX_PROC && cn_val == CN_VAL_PROC {
                 let proc_data_offset = payload_offset + cn_msg_hdr_len;
@@ -398,14 +403,25 @@ pub fn parse_netlink_messages(buf: &[u8]) -> Vec<ProcessEvent> {
 
         let payload_offset = offset + nlmsg_hdr_len;
         if payload_offset + cn_msg_hdr_len <= offset + nlmsg_len {
-            let cn_idx = u32::from_ne_bytes(buf[payload_offset..payload_offset + 4].try_into().unwrap());
-            let cn_val = u32::from_ne_bytes(buf[payload_offset + 4..payload_offset + 8].try_into().unwrap());
-            let cn_data_len = u16::from_ne_bytes(buf[payload_offset + 16..payload_offset + 18].try_into().unwrap()) as usize;
+            let cn_idx =
+                u32::from_ne_bytes(buf[payload_offset..payload_offset + 4].try_into().unwrap());
+            let cn_val = u32::from_ne_bytes(
+                buf[payload_offset + 4..payload_offset + 8]
+                    .try_into()
+                    .unwrap(),
+            );
+            let cn_data_len = u16::from_ne_bytes(
+                buf[payload_offset + 16..payload_offset + 18]
+                    .try_into()
+                    .unwrap(),
+            ) as usize;
 
             if cn_idx == CN_IDX_PROC && cn_val == CN_VAL_PROC {
                 let proc_data_offset = payload_offset + cn_msg_hdr_len;
                 if proc_data_offset + cn_data_len <= offset + nlmsg_len && cn_data_len >= 16 {
-                    if let Some(event) = parse_proc_event(&buf[proc_data_offset..proc_data_offset + cn_data_len]) {
+                    if let Some(event) =
+                        parse_proc_event(&buf[proc_data_offset..proc_data_offset + cn_data_len])
+                    {
                         events.push(event);
                     }
                 }
@@ -503,7 +519,13 @@ mod tests {
         payload.extend_from_slice(&1001i32.to_ne_bytes()); // process_tgid
 
         let event = parse_proc_event(&payload).expect("should parse exec event");
-        assert_eq!(event, ProcessEvent::Exec { pid: 1001, tgid: 1001 });
+        assert_eq!(
+            event,
+            ProcessEvent::Exec {
+                pid: 1001,
+                tgid: 1001
+            }
+        );
     }
 
     #[test]
@@ -586,11 +608,16 @@ mod tests {
 
         let events = parse_netlink_messages(&buf);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0], ProcessEvent::Exec { pid: 8888, tgid: 8888 });
+        assert_eq!(
+            events[0],
+            ProcessEvent::Exec {
+                pid: 8888,
+                tgid: 8888
+            }
+        );
 
         let mut extracted = Vec::new();
         extract_exec_pids(&buf, &mut extracted);
         assert_eq!(extracted, vec![8888]);
     }
 }
-

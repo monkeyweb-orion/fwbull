@@ -47,7 +47,11 @@ impl FeedParser {
                     IpNet::V6(_) => v6.push(net),
                 }
             } else {
-                warnings.push(format!("Line {}: Unrecognized IP/CIDR token '{}'", line_num + 1, raw_ip));
+                warnings.push(format!(
+                    "Line {}: Unrecognized IP/CIDR token '{}'",
+                    line_num + 1,
+                    raw_ip
+                ));
             }
         }
 

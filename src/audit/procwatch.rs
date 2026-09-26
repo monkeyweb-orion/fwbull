@@ -37,7 +37,10 @@ impl UidResolver {
             cache: HashMap::new(),
         };
         resolver.load_passwd("/etc/passwd");
-        resolver.cache.entry(0).or_insert_with(|| "root".to_string());
+        resolver
+            .cache
+            .entry(0)
+            .or_insert_with(|| "root".to_string());
         resolver
     }
 
@@ -331,6 +334,14 @@ pub fn is_volatile_path(exe: &str) -> bool {
 pub fn kill_process_safe(pid: u32, expected_starttime: Option<u64>) -> std::io::Result<()> {
     #[cfg(unix)]
     {
+        if pid <= 1 {
+            warn!("Refusing to kill reserved PID {}", pid);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Refusing to kill reserved PID",
+            ));
+        }
+
         // 1. Verify consistency to avoid killing recycled PIDs
         if let Some(expected_ticks) = expected_starttime {
             if let Some((_, current_ticks)) = read_stat_runtime_and_starttime(pid, 0) {

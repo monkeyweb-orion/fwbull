@@ -43,18 +43,18 @@ fn show_status(config: &FwConfig) {
     println!("========================================================");
 
     let cf = &config.cloudflare;
-    let enabled_str = if cf.enabled {
-        "ENABLED"
-    } else {
-        "DISABLED"
-    };
+    let enabled_str = if cf.enabled { "ENABLED" } else { "DISABLED" };
     println!("  {:<24}: {}", "Edge Sync Status", enabled_str);
     println!("  {:<24}: {}", "Firewall Action Mode", cf.mode);
     println!("  {:<24}: {}s", "API Timeout", cf.timeout_secs);
 
     let auth_str = if !cf.api_token.is_empty() {
         let masked = if cf.api_token.len() > 8 {
-            format!("{}...{}", &cf.api_token[..4], &cf.api_token[cf.api_token.len() - 4..])
+            format!(
+                "{}...{}",
+                &cf.api_token[..4],
+                &cf.api_token[cf.api_token.len() - 4..]
+            )
         } else {
             "****".to_string()
         };
@@ -67,14 +67,25 @@ fn show_status(config: &FwConfig) {
     println!("  {:<24}: {}", "Authentication", auth_str);
 
     if !cf.account_id.is_empty() {
-        println!("  {:<24}: {} (Account-Level rules)", "Account ID", cf.account_id);
+        println!(
+            "  {:<24}: {} (Account-Level rules)",
+            "Account ID", cf.account_id
+        );
     }
 
     let zones = cf.resolved_zone_ids();
     if !zones.is_empty() {
-        println!("  {:<24}: {} zone(s) [{}]", "Target Zones", zones.len(), zones.join(", "));
+        println!(
+            "  {:<24}: {} zone(s) [{}]",
+            "Target Zones",
+            zones.len(),
+            zones.join(", ")
+        );
     } else if cf.account_id.is_empty() {
-        println!("  {:<24}: {}", "Target Scope", "Default User level (No account/zone specified)");
+        println!(
+            "  {:<24}: {}",
+            "Target Scope", "Default User level (No account/zone specified)"
+        );
     }
 
     println!("  {:<24}: {:?}", "State File", cf.state_file);
@@ -96,7 +107,10 @@ fn show_status(config: &FwConfig) {
     println!("  {:<24}: {}", "Origin Protection", origin_str);
     println!("  {:<24}: {:?}", "Protected Web Ports", origin.web_ports);
     println!("  {:<24}: {}", "Auto-update IPs", origin.auto_update_ips);
-    println!("  {:<24}: {} hours", "Update Interval", origin.update_interval_hours);
+    println!(
+        "  {:<24}: {} hours",
+        "Update Interval", origin.update_interval_hours
+    );
     println!("  {:<24}: {:?}", "Subnets Cache Path", origin.cache_path);
     println!("========================================================\n");
 }
@@ -108,11 +122,18 @@ async fn test_connection(config: &FwConfig) -> Result<()> {
         Ok(msg) => {
             println!("✓ {}", msg);
             if !config.cloudflare.account_id.is_empty() {
-                println!("  Target account configured: {}", config.cloudflare.account_id);
+                println!(
+                    "  Target account configured: {}",
+                    config.cloudflare.account_id
+                );
             }
             let zones = config.cloudflare.resolved_zone_ids();
             if !zones.is_empty() {
-                println!("  Target zones configured ({}): {}", zones.len(), zones.join(", "));
+                println!(
+                    "  Target zones configured ({}): {}",
+                    zones.len(),
+                    zones.join(", ")
+                );
             }
         }
         Err(e) => {
@@ -132,16 +153,27 @@ fn list_rules(config: &FwConfig) {
         return;
     }
 
-    println!("=======================================================================================");
-    println!("                              Active Cloudflare Edge Rules                             ");
-    println!("=======================================================================================");
+    println!(
+        "======================================================================================="
+    );
+    println!(
+        "                              Active Cloudflare Edge Rules                             "
+    );
+    println!(
+        "======================================================================================="
+    );
     println!(
         "  {:<18} | {:<8} | {:<24} | {:<32} | {}",
         "IP Address", "Type", "Target ID", "Rule ID", "Expires In"
     );
-    println!("---------------------------------------------------------------------------------------");
+    println!(
+        "---------------------------------------------------------------------------------------"
+    );
 
-    let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
 
     for (ip, entries) in &state.rules {
         for entry in entries {
@@ -159,13 +191,19 @@ fn list_rules(config: &FwConfig) {
                 "  {:<18} | {:<8} | {:<24} | {:<32} | {}",
                 ip,
                 entry.target_type,
-                if entry.target_id.is_empty() { "default" } else { &entry.target_id },
+                if entry.target_id.is_empty() {
+                    "default"
+                } else {
+                    &entry.target_id
+                },
                 entry.rule_id,
                 exp_str
             );
         }
     }
-    println!("=======================================================================================\n");
+    println!(
+        "=======================================================================================\n"
+    );
 }
 
 async fn purge_rules(config: &FwConfig, yes: bool) -> Result<()> {
@@ -194,11 +232,17 @@ async fn purge_rules(config: &FwConfig, yes: bool) -> Result<()> {
 
     for (ip, entries) in removed_map {
         for entry in entries {
-            match client.delete_rule_by_target(&entry.target_type, &entry.target_id, &entry.rule_id).await {
+            match client
+                .delete_rule_by_target(&entry.target_type, &entry.target_id, &entry.rule_id)
+                .await
+            {
                 Ok(_) => deleted_count += 1,
                 Err(e) => {
                     error_count += 1;
-                    eprintln!("  Failed to delete rule {} for IP {}: {}", entry.rule_id, ip, e);
+                    eprintln!(
+                        "  Failed to delete rule {} for IP {}: {}",
+                        entry.rule_id, ip, e
+                    );
                 }
             }
         }
@@ -207,8 +251,7 @@ async fn purge_rules(config: &FwConfig, yes: bool) -> Result<()> {
     let _ = state.save_to_file(&config.cloudflare.state_file);
     println!(
         "✓ Purge complete: {} deleted, {} errors. State file reset.",
-        deleted_count,
-        error_count
+        deleted_count, error_count
     );
     Ok(())
 }

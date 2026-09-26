@@ -129,7 +129,12 @@ async fn test_virtual_three_node_mesh_broadcast() -> anyhow::Result<()> {
     // Verify Node 2 received and published to event bus
     let received_event2 = tokio::time::timeout(Duration::from_millis(1000), rx2.recv()).await??;
     match received_event2 {
-        SecurityEvent::TempBan { ip, service, reason, .. } => {
+        SecurityEvent::TempBan {
+            ip,
+            service,
+            reason,
+            ..
+        } => {
             assert_eq!(ip, target_ip);
             assert_eq!(service, "sshd");
             assert_eq!(reason, "Simulated SSH brute-force attack");
@@ -140,7 +145,12 @@ async fn test_virtual_three_node_mesh_broadcast() -> anyhow::Result<()> {
     // Verify Node 3 received and published to event bus
     let received_event3 = tokio::time::timeout(Duration::from_millis(1000), rx3.recv()).await??;
     match received_event3 {
-        SecurityEvent::TempBan { ip, service, reason, .. } => {
+        SecurityEvent::TempBan {
+            ip,
+            service,
+            reason,
+            ..
+        } => {
             assert_eq!(ip, target_ip);
             assert_eq!(service, "sshd");
             assert_eq!(reason, "Simulated SSH brute-force attack");
@@ -209,7 +219,11 @@ async fn test_clock_skew_and_replay_protection() {
     };
     let past_packet = SignedClusterPacket::sign(past_msg, TEST_SECRET);
     match past_packet.verify(TEST_SECRET, 5) {
-        Err(PacketVerifyError::ClockSkewExceeded { diff_secs, max_skew_secs, .. }) => {
+        Err(PacketVerifyError::ClockSkewExceeded {
+            diff_secs,
+            max_skew_secs,
+            ..
+        }) => {
             assert!(diff_secs >= 29);
             assert_eq!(max_skew_secs, 5);
         }
@@ -229,7 +243,11 @@ async fn test_clock_skew_and_replay_protection() {
     };
     let future_packet = SignedClusterPacket::sign(future_msg, TEST_SECRET);
     match future_packet.verify(TEST_SECRET, 5) {
-        Err(PacketVerifyError::ClockSkewExceeded { diff_secs, max_skew_secs, .. }) => {
+        Err(PacketVerifyError::ClockSkewExceeded {
+            diff_secs,
+            max_skew_secs,
+            ..
+        }) => {
             assert!(diff_secs >= 29);
             assert_eq!(max_skew_secs, 5);
         }
@@ -264,6 +282,9 @@ async fn test_tampered_packet_and_invalid_hmac_rejection() {
     tampered_packet.message.node_id = "node-impersonator".to_string();
     match tampered_packet.verify(TEST_SECRET, 10) {
         Err(PacketVerifyError::InvalidSignature) => (),
-        other => panic!("Expected InvalidSignature on tampered packet, got: {:?}", other),
+        other => panic!(
+            "Expected InvalidSignature on tampered packet, got: {:?}",
+            other
+        ),
     }
 }
