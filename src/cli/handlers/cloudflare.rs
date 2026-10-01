@@ -83,8 +83,8 @@ fn show_status(config: &FwConfig) {
         );
     } else if cf.account_id.is_empty() {
         println!(
-            "  {:<24}: {}",
-            "Target Scope", "Default User level (No account/zone specified)"
+            "  {:<24}: Default User level (No account/zone specified)",
+            "Target Scope"
         );
     }
 
@@ -163,8 +163,8 @@ fn list_rules(config: &FwConfig) {
         "======================================================================================="
     );
     println!(
-        "  {:<18} | {:<8} | {:<24} | {:<32} | {}",
-        "IP Address", "Type", "Target ID", "Rule ID", "Expires In"
+        "  {:<18} | {:<8} | {:<24} | {:<32} | Expires In",
+        "IP Address", "Type", "Target ID", "Rule ID"
     );
     println!(
         "---------------------------------------------------------------------------------------"

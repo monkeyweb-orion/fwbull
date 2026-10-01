@@ -57,7 +57,7 @@ fi
 
 # 2. Stop and Disable Systemd Services
 if command -v systemctl &>/dev/null; then
-    for svc in fwbull.service fwbull-api.service; do
+    for svc in fwbull.service fwbull-api.service fwbull-report-daily.timer fwbull-report-weekly.timer fwbull-report-monthly.timer fwbull-report-semiannual.timer fwbull-report-annual.timer; do
         if systemctl is-active --quiet "$svc" 2>/dev/null || systemctl is-enabled --quiet "$svc" 2>/dev/null; then
             echo "[*] Stopping and disabling $svc..."
             systemctl disable --now "$svc" 2>/dev/null || true
@@ -82,7 +82,10 @@ fi
 echo "[+] Firewall rules flushed."
 
 # 4. Remove Systemd Service Units
-for unit in /etc/systemd/system/fwbull.service /etc/systemd/system/fwbull-api.service; do
+for unit in /etc/systemd/system/fwbull.service \
+            /etc/systemd/system/fwbull-api.service \
+            /etc/systemd/system/fwbull-report@.service \
+            /etc/systemd/system/fwbull-report-*.timer; do
     if [[ -f "$unit" ]]; then
         echo "[*] Removing $unit..."
         rm -f "$unit"
@@ -96,8 +99,8 @@ if command -v systemctl &>/dev/null; then
 fi
 
 # 5. Remove Binaries and Symlinks
-for bin in /usr/sbin/fwbull /usr/sbin/fwbulltop /usr/sbin/fwbull-api \
-           /usr/local/sbin/fwbull /usr/local/sbin/fwbulltop /usr/local/sbin/fwbull-api; do
+for bin in /usr/sbin/fwbull /usr/sbin/fwbulltop /usr/sbin/fwbull-api /usr/sbin/fwbull-report \
+           /usr/local/sbin/fwbull /usr/local/sbin/fwbulltop /usr/local/sbin/fwbull-api /usr/local/sbin/fwbull-report; do
     if [[ -f "$bin" || -L "$bin" ]]; then
         echo "[*] Removing $bin..."
         rm -f "$bin"
@@ -116,6 +119,7 @@ echo "[+] Shell autocompletions removed."
 # 7. Remove Man Pages
 echo "[*] Removing man pages..."
 rm -f /usr/share/man/man8/fwbull.8 \
+      /usr/share/man/man8/fwbull-report.8 \
       /usr/share/man/man5/fwbull.toml.5
 if command -v mandb &>/dev/null; then
     mandb -q 2>/dev/null || true

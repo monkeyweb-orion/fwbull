@@ -252,8 +252,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_messenger_service_http_response() {
+        // Pick an available ephemeral port
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+            listener.local_addr().unwrap().port()
+        };
+
         let cfg = MessengerConfig {
-            port: 18888,
+            port,
             title: "Test Block Notice".to_string(),
             ..Default::default()
         };
@@ -265,15 +271,20 @@ mod tests {
             let _ = service.run(shutdown_rx).await;
         });
 
-        // Delay to allow bind
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-
-        // Perform HTTP GET
+        // Perform HTTP GET with retry loop to account for async listener startup under load
         let client = reqwest::Client::new();
-        let res = client.get("http://127.0.0.1:18888/").send().await;
+        let url = format!("http://127.0.0.1:{}/", port);
+        let mut response = None;
 
-        assert!(res.is_ok());
-        let response = res.unwrap();
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if let Ok(res) = client.get(&url).send().await {
+                response = Some(res);
+                break;
+            }
+        }
+
+        let response = response.expect("failed to connect to messenger service within timeout");
         assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
         let body = response.text().await.unwrap();
         assert!(body.contains("Test Block Notice"));

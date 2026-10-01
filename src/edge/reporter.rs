@@ -347,8 +347,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_reporter_initialization_loads_existing_state() {
+        let unique_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let temp_dir =
-            std::env::temp_dir().join(format!("cf_reporter_test_{}", std::process::id()));
+            std::env::temp_dir().join(format!("cf_reporter_test_{}_{}", std::process::id(), unique_id));
         let state_file = temp_dir.join("test_state.json");
 
         let mut initial_state = CloudflareEdgeState::new();
@@ -364,8 +368,10 @@ mod tests {
         );
         initial_state.save_to_file(&state_file).unwrap();
 
-        let mut config = CloudflareConfig::default();
-        config.state_file = state_file.clone();
+        let config = CloudflareConfig {
+            state_file: state_file.clone(),
+            ..Default::default()
+        };
 
         let event_bus = EventBus::new(10);
         let reporter = CloudflareReporter::new(config, event_bus);
@@ -380,9 +386,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_reporter_with_watcher_zones() {
-        let mut config = CloudflareConfig::default();
-        config.account_id = "acc_global".to_string();
-        config.zone_ids = vec!["zone_1".to_string(), "zone_2".to_string()];
+        let config = CloudflareConfig {
+            account_id: "acc_global".to_string(),
+            zone_ids: vec!["zone_1".to_string(), "zone_2".to_string()],
+            ..Default::default()
+        };
 
         let mut watcher_zones = HashMap::new();
         watcher_zones.insert("nginx-app".to_string(), "zone_custom".to_string());

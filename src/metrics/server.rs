@@ -102,7 +102,12 @@ mod tests {
         let registry = Arc::new(MetricsRegistry::new());
         registry.rules_count.store(99, Ordering::Relaxed);
 
-        let bind_addr = "127.0.0.1:19100".to_string();
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+            listener.local_addr().unwrap().port()
+        };
+
+        let bind_addr = format!("127.0.0.1:{}", port);
         let path = "/metrics".to_string();
         let server = MetricsServer::new(bind_addr.clone(), path.clone(), registry.clone());
 
@@ -111,13 +116,16 @@ mod tests {
             server.run(shutdown_rx).await.unwrap();
         });
 
-        // Give server a moment to start
-        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-
-        // Perform HTTP request
-        let mut stream = tokio::net::TcpStream::connect("127.0.0.1:19100")
-            .await
-            .expect("connect succeeds");
+        // Perform HTTP request with retry loop to allow async server to bind
+        let mut stream = None;
+        for _ in 0..50 {
+            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+            if let Ok(s) = tokio::net::TcpStream::connect(&bind_addr).await {
+                stream = Some(s);
+                break;
+            }
+        }
+        let mut stream = stream.expect("connect succeeds within timeout");
         stream
             .write_all(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n")
             .await

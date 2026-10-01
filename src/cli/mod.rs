@@ -142,6 +142,11 @@ pub enum Commands {
         #[command(subcommand)]
         subcommand: CloudflareCommands,
     },
+    /// Security, traffic, and firewall activity reporting
+    Report {
+        #[command(subcommand)]
+        subcommand: Option<crate::reports::ReportCommands>,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone)]

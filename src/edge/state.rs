@@ -74,10 +74,21 @@ impl CloudflareEdgeState {
     /// Atomically persist edge state to disk using a temporary file and rename
     pub fn save_to_file(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
         }
 
-        let temp_path = path.with_extension("tmp");
+        let pid = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let file_name = path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("rules.json");
+        let temp_path = path.with_file_name(format!(".{}.{}_{}.tmp", file_name, pid, nanos));
         let serialized = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
@@ -211,8 +222,12 @@ mod tests {
 
     #[test]
     fn test_atomic_file_persistence() {
+        let unique_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let temp_dir =
-            std::env::temp_dir().join(format!("fwbull_test_state_{}", std::process::id()));
+            std::env::temp_dir().join(format!("fwbull_test_state_{}_{}", std::process::id(), unique_id));
         let state_path = temp_dir.join("rules.json");
 
         let mut state = CloudflareEdgeState::new();

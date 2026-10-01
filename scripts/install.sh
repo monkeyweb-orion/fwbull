@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_SRC="$SCRIPT_DIR/target/release/fwbull"
 TOP_BIN_SRC="$SCRIPT_DIR/target/release/fwbulltop"
 API_BIN_SRC="$SCRIPT_DIR/target/release/fwbull-api"
+REPORT_BIN_SRC="$SCRIPT_DIR/target/release/fwbull-report"
 
 if [[ -f "$BIN_SRC" ]]; then
     echo "[*] Using existing pre-built release binary at $BIN_SRC..."
@@ -38,6 +39,7 @@ elif [[ -f "./fwbull" ]]; then
     BIN_SRC="./fwbull"
     TOP_BIN_SRC="./fwbulltop"
     API_BIN_SRC="./fwbull-api"
+    REPORT_BIN_SRC="./fwbull-report"
 else
     echo "[-] Error: no binary or source tree found." >&2
     exit 1
@@ -59,6 +61,12 @@ if [[ -f "$API_BIN_SRC" ]]; then
     echo "[*] Installing REST API gateway to /usr/sbin/fwbull-api..."
     install -m 0755 "$API_BIN_SRC" /usr/sbin/fwbull-api
     ln -sf /usr/sbin/fwbull-api /usr/local/sbin/fwbull-api
+fi
+
+if [[ -f "$REPORT_BIN_SRC" ]]; then
+    echo "[*] Installing report tool to /usr/sbin/fwbull-report..."
+    install -m 0755 "$REPORT_BIN_SRC" /usr/sbin/fwbull-report
+    ln -sf /usr/sbin/fwbull-report /usr/local/sbin/fwbull-report
 fi
 
 # 5. Setup Configuration and Data Directories
@@ -100,6 +108,9 @@ mkdir -p /usr/share/man/man8 /usr/share/man/man5
 if [[ -f "$SCRIPT_DIR/man/fwbull.8" ]]; then
     install -m 0644 "$SCRIPT_DIR/man/fwbull.8" /usr/share/man/man8/fwbull.8
 fi
+if [[ -f "$SCRIPT_DIR/man/fwbull-report.8" ]]; then
+    install -m 0644 "$SCRIPT_DIR/man/fwbull-report.8" /usr/share/man/man8/fwbull-report.8
+fi
 if [[ -f "$SCRIPT_DIR/man/fwbull.toml.5" ]]; then
     install -m 0644 "$SCRIPT_DIR/man/fwbull.toml.5" /usr/share/man/man5/fwbull.toml.5
 fi
@@ -115,6 +126,14 @@ if [[ -d /etc/systemd/system ]]; then
     if [[ -f "$SCRIPT_DIR/systemd/fwbull-api.service" ]]; then
         cp "$SCRIPT_DIR/systemd/fwbull-api.service" /etc/systemd/system/fwbull-api.service
     fi
+    if [[ -f "$SCRIPT_DIR/systemd/fwbull-report@.service" ]]; then
+        cp "$SCRIPT_DIR/systemd/fwbull-report@.service" /etc/systemd/system/fwbull-report@.service
+    fi
+    for timer in "$SCRIPT_DIR"/systemd/fwbull-report-*.timer; do
+        if [[ -f "$timer" ]]; then
+            cp "$timer" /etc/systemd/system/
+        fi
+    done
     if command -v systemctl &>/dev/null; then
         systemctl daemon-reload
         if [[ -d /run/systemd/system ]]; then

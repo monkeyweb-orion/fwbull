@@ -20,3 +20,4 @@ pub mod portscan;
 pub mod process_monitor;
 pub mod service;
 pub mod threat_intel;
+pub mod reports;

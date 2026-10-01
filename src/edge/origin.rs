@@ -168,7 +168,9 @@ impl CloudflareOriginSyncer {
     pub fn save_cached_subnets(&self, v4: &[Ipv4Net], v6: &[Ipv6Net]) -> Result<()> {
         let path = &self.config.cache_path;
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
         }
 
         let mut content = String::new();
@@ -180,7 +182,16 @@ impl CloudflareOriginSyncer {
             content.push_str(&format!("{}\n", net));
         }
 
-        let temp_path = path.with_extension("tmp");
+        let pid = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let file_name = path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("cf_ips.cache");
+        let temp_path = path.with_file_name(format!(".{}.{}_{}.tmp", file_name, pid, nanos));
         {
             let mut file = File::create(&temp_path)?;
             file.write_all(content.as_bytes())?;
@@ -317,11 +328,17 @@ mod tests {
 
     #[test]
     fn test_cache_save_and_load() {
-        let temp_dir = std::env::temp_dir().join(format!("cf_origin_test_{}", std::process::id()));
+        let unique_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("cf_origin_test_{}_{}", std::process::id(), unique_id));
         let cache_file = temp_dir.join("cf_ips.cache");
 
-        let mut config = CloudflareOriginConfig::default();
-        config.cache_path = cache_file.clone();
+        let config = CloudflareOriginConfig {
+            cache_path: cache_file.clone(),
+            ..Default::default()
+        };
 
         let syncer = CloudflareOriginSyncer::new(config);
         let (v4_orig, v6_orig) = CloudflareOriginSyncer::get_embedded_fallback_subnets();

@@ -331,6 +331,14 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Commands::Cloudflare { subcommand }) => {
             handle_cloudflare_command(&subcommand, &backend, &config).await?;
         }
+        Some(Commands::Report { subcommand }) => {
+            let report_cli = fwbull::reports::ReportCli {
+                config: cli.config,
+                conf_dir: cli.conf_dir,
+                command: subcommand,
+            };
+            fwbull::reports::run_report_cli(report_cli).await?;
+        }
         None => {
             display_status(&backend, &config).await?;
         }

@@ -1,0 +1,11 @@
+[Unit]
+Description=Annual fwbull Firewall Report Timer
+Documentation=https://github.com/fwbull/fwbull
+
+[Timer]
+OnCalendar=*-01-01 08:00:00
+Persistent=true
+Unit=fwbull-report@annual.service
+
+[Install]
+WantedBy=timers.target

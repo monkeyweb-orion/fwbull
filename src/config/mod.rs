@@ -127,6 +127,8 @@ pub struct FwConfig {
     pub process_monitor: ProcessMonitorConfig,
     #[serde(default, alias = "cluster_preset")]
     pub cluster_profile: ClusterProfileConfig,
+    #[serde(default)]
+    pub reports: ReportConfig,
 
     /// List of file paths loaded and merged into this configuration (base file and conf.d files)
     #[serde(skip)]
@@ -261,15 +263,7 @@ impl FwConfig {
             }
         } else if let Some(ref fp) = file_path {
             let adjacent = fp.parent().map(|p| p.join("conf.d"));
-            if let Some(adj) = adjacent {
-                if adj.exists() && adj.is_dir() {
-                    Some(adj)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
+            adjacent.filter(|adj| adj.exists() && adj.is_dir())
         } else {
             let local_d = PathBuf::from("conf.d");
             if local_d.exists() && local_d.is_dir() {
@@ -2002,6 +1996,170 @@ pub struct ClusterProfileConfig {
     pub nodes: Vec<IpNet>,
 }
 
+fn default_delivery_mode() -> String {
+    "smtp".to_string()
+}
+
+fn default_sendmail_path() -> String {
+    "/usr/sbin/sendmail".to_string()
+}
+
+fn default_smtp_host() -> String {
+    "localhost".to_string()
+}
+
+fn default_smtp_port() -> u16 {
+    587
+}
+
+fn default_smtp_encryption() -> String {
+    "starttls".to_string()
+}
+
+fn default_smtp_from() -> String {
+    "fwbull Firewall <root@localhost>".to_string()
+}
+
+fn default_smtp_timeout_secs() -> u64 {
+    15
+}
+
+/// SMTP configuration for dispatching reports (`[reports.smtp]`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SmtpConfig {
+    #[serde(default = "default_smtp_host")]
+    pub host: String,
+
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+
+    /// Encryption mode: "starttls", "tls", or "none"
+    #[serde(default = "default_smtp_encryption")]
+    pub encryption: String,
+
+    #[serde(default)]
+    pub username: String,
+
+    /// Password or environment variable reference like "env:SMTP_PASSWORD"
+    #[serde(default)]
+    pub password: String,
+
+    /// Sender address, e.g. "fwbull Firewall <fwbull@empresa.com>"
+    #[serde(default = "default_smtp_from")]
+    pub from: String,
+
+    /// Connection/Send timeout in seconds
+    #[serde(default = "default_smtp_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+impl Default for SmtpConfig {
+    fn default() -> Self {
+        Self {
+            host: default_smtp_host(),
+            port: default_smtp_port(),
+            encryption: default_smtp_encryption(),
+            username: String::new(),
+            password: String::new(),
+            from: default_smtp_from(),
+            timeout_secs: default_smtp_timeout_secs(),
+        }
+    }
+}
+
+impl SmtpConfig {
+    /// Resolves password, expanding "env:VAR_NAME" to the environment variable if present.
+    pub fn resolved_password(&self) -> String {
+        if let Some(var_name) = self.password.strip_prefix("env:") {
+            std::env::var(var_name).unwrap_or_default()
+        } else {
+            self.password.clone()
+        }
+    }
+}
+
+/// Report recipient definition (`name` and `email`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct RecipientConfig {
+    #[serde(default)]
+    pub name: String,
+    pub email: String,
+}
+
+/// Schedule configuration for a specific reporting frequency
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ScheduleConfig {
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    #[serde(default)]
+    pub time: Option<String>,
+
+    #[serde(default)]
+    pub recipients: Vec<RecipientConfig>,
+}
+
+/// Automated reporting configuration (`[reports]`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReportConfig {
+    #[serde(default = "default_false")]
+    pub enabled: bool,
+
+    #[serde(default = "default_delivery_mode")]
+    pub delivery: String,
+
+    #[serde(default)]
+    pub smtp: SmtpConfig,
+
+    #[serde(default = "default_sendmail_path")]
+    pub sendmail_path: String,
+
+    #[serde(default)]
+    pub daily: ScheduleConfig,
+
+    #[serde(default)]
+    pub weekly: ScheduleConfig,
+
+    #[serde(default)]
+    pub monthly: ScheduleConfig,
+
+    #[serde(default, alias = "semi_annual", alias = "semi-annual")]
+    pub semiannual: ScheduleConfig,
+
+    #[serde(default)]
+    pub annual: ScheduleConfig,
+}
+
+impl Default for ReportConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_false(),
+            delivery: default_delivery_mode(),
+            smtp: SmtpConfig::default(),
+            sendmail_path: default_sendmail_path(),
+            daily: ScheduleConfig::default(),
+            weekly: ScheduleConfig::default(),
+            monthly: ScheduleConfig::default(),
+            semiannual: ScheduleConfig::default(),
+            annual: ScheduleConfig::default(),
+        }
+    }
+}
+
+impl ReportConfig {
+    /// Returns the schedule config for a given period name (e.g. "daily", "weekly", "monthly", "semi-annual", "annual")
+    pub fn get_schedule(&self, period: &str) -> Option<&ScheduleConfig> {
+        match period.to_lowercase().replace('_', "-").as_str() {
+            "daily" => Some(&self.daily),
+            "weekly" => Some(&self.weekly),
+            "monthly" => Some(&self.monthly),
+            "semi-annual" | "semiannual" => Some(&self.semiannual),
+            "annual" | "yearly" => Some(&self.annual),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2774,5 +2932,99 @@ mod tests {
         assert_eq!(loaded.conf_d_dir, Some(custom_conf_d.clone()));
 
         let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn test_reports_config_parsing() {
+        let toml_str = r#"
+        [reports]
+        enabled = true
+        delivery = "smtp"
+        sendmail_path = "/usr/bin/sendmail"
+
+        [reports.smtp]
+        host = "mail.example.com"
+        port = 465
+        encryption = "tls"
+        username = "admin"
+        password = "secret_password"
+        from = "fwbull <noreply@example.com>"
+        timeout_secs = 20
+
+        [reports.daily]
+        enabled = true
+        time = "07:30"
+        recipients = [
+            { name = "NOC Lead", email = "noc@example.com" },
+            { email = "ops@example.com" }
+        ]
+
+        [reports.weekly]
+        enabled = true
+        recipients = [
+            { name = "SecTeam", email = "sec@example.com" }
+        ]
+
+        [reports.semi-annual]
+        enabled = true
+        recipients = [
+            { name = "Audit", email = "audit@example.com" }
+        ]
+        "#;
+
+        let cfg = FwConfig::from_str(toml_str).unwrap();
+        assert!(cfg.reports.enabled);
+        assert_eq!(cfg.reports.delivery, "smtp");
+        assert_eq!(cfg.reports.sendmail_path, "/usr/bin/sendmail");
+
+        assert_eq!(cfg.reports.smtp.host, "mail.example.com");
+        assert_eq!(cfg.reports.smtp.port, 465);
+        assert_eq!(cfg.reports.smtp.encryption, "tls");
+        assert_eq!(cfg.reports.smtp.username, "admin");
+        assert_eq!(cfg.reports.smtp.password, "secret_password");
+        assert_eq!(cfg.reports.smtp.resolved_password(), "secret_password");
+        assert_eq!(cfg.reports.smtp.from, "fwbull <noreply@example.com>");
+        assert_eq!(cfg.reports.smtp.timeout_secs, 20);
+
+        assert!(cfg.reports.daily.enabled);
+        assert_eq!(cfg.reports.daily.time.as_deref(), Some("07:30"));
+        assert_eq!(cfg.reports.daily.recipients.len(), 2);
+        assert_eq!(cfg.reports.daily.recipients[0].name, "NOC Lead");
+        assert_eq!(cfg.reports.daily.recipients[0].email, "noc@example.com");
+        assert_eq!(cfg.reports.daily.recipients[1].name, "");
+        assert_eq!(cfg.reports.daily.recipients[1].email, "ops@example.com");
+
+        assert!(cfg.reports.weekly.enabled);
+        assert_eq!(cfg.reports.weekly.recipients.len(), 1);
+
+        assert!(cfg.reports.semiannual.enabled);
+        assert_eq!(cfg.reports.semiannual.recipients[0].email, "audit@example.com");
+
+        assert!(!cfg.reports.monthly.enabled);
+        assert!(!cfg.reports.annual.enabled);
+
+        // Schedule lookup
+        assert!(cfg.reports.get_schedule("daily").unwrap().enabled);
+        assert!(cfg.reports.get_schedule("semi_annual").unwrap().enabled);
+        assert!(cfg.reports.get_schedule("semiannual").unwrap().enabled);
+        assert!(!cfg.reports.get_schedule("monthly").unwrap().enabled);
+        assert!(cfg.reports.get_schedule("invalid").is_none());
+    }
+
+    #[test]
+    fn test_reports_password_env_resolution() {
+        std::env::set_var("TEST_SMTP_PASS", "super_secret_env_value");
+        let mut smtp = SmtpConfig {
+            password: "env:TEST_SMTP_PASS".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(smtp.resolved_password(), "super_secret_env_value");
+
+        smtp.password = "literal_password".to_string();
+        assert_eq!(smtp.resolved_password(), "literal_password");
+
+        smtp.password = "env:NON_EXISTENT_VAR_12345".to_string();
+        assert_eq!(smtp.resolved_password(), "");
+        std::env::remove_var("TEST_SMTP_PASS");
     }
 }

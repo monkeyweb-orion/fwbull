@@ -1,0 +1,11 @@
+[Unit]
+Description=fwbull Firewall Scheduled Report Dispatcher (%I)
+Documentation=https://github.com/fwbull/fwbull
+After=network.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/fwbull-report dispatch --period %i
+StandardOutput=journal
+StandardError=journal

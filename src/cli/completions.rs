@@ -14,6 +14,12 @@ pub fn generate_completion<W: io::Write>(shell: Shell, buf: &mut W) {
     generate(shell, &mut cmd, "fwbull", buf);
 }
 
+/// Generates completion scripts for fwbull-report.
+pub fn generate_report_completion<W: io::Write>(shell: Shell, buf: &mut W) {
+    let mut cmd = crate::reports::ReportCli::command();
+    generate(shell, &mut cmd, "fwbull-report", buf);
+}
+
 /// Helper to print completion script directly to standard output.
 pub fn print_completion(shell: Shell) {
     generate_completion(shell, &mut io::stdout());
@@ -48,5 +54,15 @@ mod tests {
         generate_completion(Shell::Fish, &mut buf);
         let output = String::from_utf8(buf).expect("valid utf-8");
         assert!(output.contains("complete -c fwbull"));
+    }
+
+    #[test]
+    fn test_generate_report_completions() {
+        let mut buf = Vec::new();
+        generate_report_completion(Shell::Bash, &mut buf);
+        let output = String::from_utf8(buf).expect("valid utf-8");
+        assert!(output.contains("fwbull-report"));
+        assert!(output.contains("preview"));
+        assert!(output.contains("test-email"));
     }
 }

@@ -82,10 +82,21 @@ impl ThreatCache {
     /// Persist consolidated subnets to disk cache atomically.
     pub fn save_to_cache(path: &Path, v4_list: &[IpNet], v6_list: &[IpNet]) -> anyhow::Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
         }
 
-        let temp_path = path.with_extension("tmp");
+        let pid = std::process::id();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let file_name = path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("threat.cache");
+        let temp_path = path.with_file_name(format!(".{}.{}_{}.tmp", file_name, pid, nanos));
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())

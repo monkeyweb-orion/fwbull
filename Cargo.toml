@@ -5,6 +5,7 @@ edition = "2021"
 authors = ["Fernando Rodrigues <fernando@monkey.eng.br>"]
 description = "High-performance, resource-efficient host firewall for Linux using nftables"
 license = "GPL-3.0-or-later OR MIT"
+default-run = "fwbull"
 
 [dependencies]
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "signal", "time", "sync", "fs", "io-util", "process", "net"] }
@@ -29,6 +30,7 @@ hex = "0.4"
 ratatui = { version = "0.29", default-features = false, features = ["crossterm"], optional = true }
 crossterm = { version = "0.28", features = ["event-stream"], optional = true }
 mimalloc = { version = "0.1", default-features = false }
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "sendmail-transport", "builder"] }
 
 [features]
 default = []
@@ -46,6 +48,10 @@ required-features = ["tui"]
 [[bin]]
 name = "fwbull-api"
 path = "src/bin/fwbull-api.rs"
+
+[[bin]]
+name = "fwbull-report"
+path = "src/bin/fwbull-report.rs"
 
 [profile.release]
 opt-level = "s"
@@ -66,10 +72,18 @@ assets = [
     ["target/release/fwbull", "usr/sbin/fwbull", "755"],
     ["target/release/fwbulltop", "usr/sbin/fwbulltop", "755"],
     ["target/release/fwbull-api", "usr/sbin/fwbull-api", "755"],
+    ["target/release/fwbull-report", "usr/sbin/fwbull-report", "755"],
     ["fwbull.toml", "etc/fwbull/fwbull.toml", "644"],
     ["systemd/fwbull.service", "lib/systemd/system/fwbull.service", "644"],
     ["systemd/fwbull-api.service", "lib/systemd/system/fwbull-api.service", "644"],
+    ["systemd/fwbull-report@.service", "lib/systemd/system/fwbull-report@.service", "644"],
+    ["systemd/fwbull-report-daily.timer", "lib/systemd/system/fwbull-report-daily.timer", "644"],
+    ["systemd/fwbull-report-weekly.timer", "lib/systemd/system/fwbull-report-weekly.timer", "644"],
+    ["systemd/fwbull-report-monthly.timer", "lib/systemd/system/fwbull-report-monthly.timer", "644"],
+    ["systemd/fwbull-report-semiannual.timer", "lib/systemd/system/fwbull-report-semiannual.timer", "644"],
+    ["systemd/fwbull-report-annual.timer", "lib/systemd/system/fwbull-report-annual.timer", "644"],
     ["man/fwbull.8", "usr/share/man/man8/fwbull.8", "644"],
+    ["man/fwbull-report.8", "usr/share/man/man8/fwbull-report.8", "644"],
     ["man/fwbull.toml.5", "usr/share/man/man5/fwbull.toml.5", "644"],
     ["target/completions/fwbull.bash", "usr/share/bash-completion/completions/fwbull", "644"],
     ["target/completions/_fwbull", "usr/share/zsh/vendor-completions/_fwbull", "644"],
@@ -82,10 +96,18 @@ assets = [
     { source = "target/release/fwbull", dest = "/usr/sbin/fwbull", mode = "755" },
     { source = "target/release/fwbulltop", dest = "/usr/sbin/fwbulltop", mode = "755" },
     { source = "target/release/fwbull-api", dest = "/usr/sbin/fwbull-api", mode = "755" },
+    { source = "target/release/fwbull-report", dest = "/usr/sbin/fwbull-report", mode = "755" },
     { source = "fwbull.toml", dest = "/etc/fwbull/fwbull.toml", mode = "644", config = true },
     { source = "systemd/fwbull.service", dest = "/usr/lib/systemd/system/fwbull.service", mode = "644" },
     { source = "systemd/fwbull-api.service", dest = "/usr/lib/systemd/system/fwbull-api.service", mode = "644" },
+    { source = "systemd/fwbull-report@.service", dest = "/usr/lib/systemd/system/fwbull-report@.service", mode = "644" },
+    { source = "systemd/fwbull-report-daily.timer", dest = "/usr/lib/systemd/system/fwbull-report-daily.timer", mode = "644" },
+    { source = "systemd/fwbull-report-weekly.timer", dest = "/usr/lib/systemd/system/fwbull-report-weekly.timer", mode = "644" },
+    { source = "systemd/fwbull-report-monthly.timer", dest = "/usr/lib/systemd/system/fwbull-report-monthly.timer", mode = "644" },
+    { source = "systemd/fwbull-report-semiannual.timer", dest = "/usr/lib/systemd/system/fwbull-report-semiannual.timer", mode = "644" },
+    { source = "systemd/fwbull-report-annual.timer", dest = "/usr/lib/systemd/system/fwbull-report-annual.timer", mode = "644" },
     { source = "man/fwbull.8", dest = "/usr/share/man/man8/fwbull.8", mode = "644" },
+    { source = "man/fwbull-report.8", dest = "/usr/share/man/man8/fwbull-report.8", mode = "644" },
     { source = "man/fwbull.toml.5", dest = "/usr/share/man/man5/fwbull.toml.5", mode = "644" },
     { source = "target/completions/fwbull.bash", dest = "/usr/share/bash-completion/completions/fwbull", mode = "644" },
     { source = "target/completions/_fwbull", dest = "/usr/share/zsh/site-functions/_fwbull", mode = "644" },

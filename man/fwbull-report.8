@@ -1,0 +1,55 @@
+.TH FWBULL-REPORT 8 "September 2026" "fwbull 0.1.0" "System Administration Commands"
+.SH NAME
+fwbull-report \- Security, integrity, and traffic report utility for fwbull firewall
+.SH SYNOPSIS
+.B fwbull-report
+[\fIOPTIONS\fR] \fICOMMAND\fR [\fICOMMAND_OPTIONS\fR]
+.SH DESCRIPTION
+\fBfwbull-report\fR is a dedicated command-line utility for aggregating, formatting, inspecting, and dispatching scheduled and on-demand firewall reports for \fBfwbull\fR.
+It operates completely decoupled from the critical packet-filtering kernel pipeline, ensuring that email rendering, DNS lookups, and SMTP handshakes never impact firewall throughput or stability.
+.SH OPTIONS
+.TP
+\fB\-c\fR, \fB\-\-config\fR \fIFILE\fR
+Path to \fIfwbull.toml\fR configuration file.
+.TP
+\fB\-D\fR, \fB\-\-conf\-dir\fR \fIDIR\fR
+Path to modular configuration drop-in directory.
+.SH SUBCOMMANDS
+.TP
+\fBpreview\fR [\fB\-\-period\fR \fIPERIOD\fR] [\fB\-\-format\fR \fIFORMAT\fR] [\fB\-o\fR \fIFILE\fR]
+Compile and render the report to stdout or output file without sending.
+Supported periods: \fIdaily\fR, \fIweekly\fR, \fImonthly\fR, \fIsemi-annual\fR, \fIannual\fR.
+Supported formats: \fIterminal\fR (ANSI colored tables), \fIhtml\fR (responsive email body), \fIplain\fR (raw text), \fIjson\fR (structured JSON).
+.TP
+\fBtest\-email\fR \fB\-\-to\fR \fIEMAIL\fR
+Perform interactive step-by-step connection, TLS handshake, and credential verification with the configured SMTP server or sendmail local MTA, delivering an immediate test message.
+.TP
+\fBsend\fR [\fB\-\-period\fR \fIPERIOD\fR] [\fB\-\-to\fR \fIEMAIL\fR] [\fB\-\-dry\-run\fR] [\fB\-\-force\fR]
+Trigger an immediate report dispatch to configured recipients or to the address specified via \fB\-\-to\fR.
+With \fB\-\-dry\-run\fR, compiles and measures message payload size without network transmission.
+.TP
+\fBdispatch\fR \fB\-\-period\fR \fIPERIOD\fR [\fB\-\-force\fR] [\fB\-\-dry\-run\fR]
+Execute periodic dispatch routine for invocation by systemd timers or cron.
+Validates the persistent execution tracker in \fI/var/lib/fwbull/reports_state.json\fR to prevent redundant re-transmissions.
+.TP
+\fBstatus\fR
+Display configured reporting periods, active recipient lists, delivery backend parameters, and timestamp of the last successful dispatch.
+.SH FILES
+.TP
+\fI/etc/fwbull/fwbull.toml\fR
+Main firewall configuration file containing the \fB[reports]\fR section.
+.TP
+\fI/var/lib/fwbull/reports_state.json\fR
+Persistent tracking database recording timestamp of last successful report dispatch.
+.SH EXAMPLES
+.B fwbull-report preview --period weekly
+.br
+.B fwbull-report preview --period monthly --format html -o /tmp/report.html
+.br
+.B fwbull-report test-email --to admin@empresa.com
+.br
+.B fwbull-report send --period daily --to noc@empresa.com --dry-run
+.br
+.B fwbull-report dispatch --period daily
+.SH SEE ALSO
+\fBfwbull\fR(8), \fBfwbulltop\fR(8), \fBfwbull.toml\fR(5)
