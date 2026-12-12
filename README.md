@@ -218,11 +218,11 @@ bash tests/docker-lab/ha/chaos_cluster.sh
 Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
 
 This project is dual-licensed under:
-- **MIT License** ([LICENSE.txt](LICENSE.txt))
-- **GNU General Public License v3.0 or later (GPL-3.0-or-later)** ([LICENSE.txt](LICENSE.txt))
+- **MIT License** ([LICENSE](LICENSE))
+- **GNU General Public License v3.0 or later (GPL-3.0-or-later)** ([LICENSE](LICENSE))
 - **Apache License 2.0**
 
-All Rust source files carry the standardized SPDX identifier `GPL-3.0-or-later OR MIT`. See [LICENSE.txt](LICENSE.txt) for the full license terms.
+All Rust source files carry the standardized SPDX identifier `GPL-3.0-or-later OR MIT`. See [LICENSE](LICENSE) for the full license terms.
 
 ### 🤖 AI Assistance & Attribution
 
