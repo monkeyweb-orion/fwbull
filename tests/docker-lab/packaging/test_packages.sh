@@ -1,44 +1,33 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later OR MIT
+# Install the packages from dist/ on real distro images and verify them.
+# Usage: tests/docker-lab/packaging/test_packages.sh [deb|rpm|tarball|all]
+# Run packaging/build_packages.sh first.
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-cd "$SCRIPT_DIR"
+DEB_BASES=(debian:11-slim debian:12-slim ubuntu:22.04 ubuntu:24.04)
+RPM_BASES=(fedora:latest rockylinux:8 rockylinux:9 opensuse/leap:15.6)
+DIR=tests/docker-lab/packaging
+WHAT="${1:-all}"
+failed=()
 
-echo "=========================================================="
-echo "    fwbull Multi-Distribution Packaging Verification      "
-echo "=========================================================="
-
-DISTRO="${1:-all}"
-
-build_and_test() {
-    local target="$1"
-    local dockerfile="$2"
-    local tag="fwbull-test-$target"
-
-    echo ""
-    echo "=========================================================="
-    echo " [*] Building & testing on $target (using $dockerfile)..."
-    echo "=========================================================="
-
-    docker build -t "$tag" -f "$dockerfile" .
-    echo "[+] Running verification container for $target..."
-    docker run --rm "$tag"
-    echo "[✓] SUCCESS: $target verification passed!"
+run() {
+    local kind="$1" base="$2"
+    echo "=== $kind on $base"
+    if docker build --no-cache -q --build-arg "BASE=$base" -f "$DIR/Dockerfile.$kind" . >/dev/null; then
+        echo "    passed"
+    else
+        echo "    FAILED (re-run without -q for the log)"; failed+=("$kind@$base")
+    fi
 }
 
-if [[ "$DISTRO" == "all" || "$DISTRO" == "deb" || "$DISTRO" == "debian" ]]; then
-    build_and_test "debian" "tests/docker-lab/packaging/Dockerfile.deb"
-fi
+ls dist/*.deb dist/*.rpm dist/*.tar.gz >/dev/null 2>&1 \
+    || { echo "dist/ is empty: run packaging/build_packages.sh" >&2; exit 1; }
 
-if [[ "$DISTRO" == "all" || "$DISTRO" == "rpm" || "$DISTRO" == "fedora" ]]; then
-    build_and_test "fedora-rpm" "tests/docker-lab/packaging/Dockerfile.rpm"
-fi
+[[ $WHAT == all || $WHAT == deb ]] && for b in "${DEB_BASES[@]}"; do run deb "$b"; done
+[[ $WHAT == all || $WHAT == rpm ]] && for b in "${RPM_BASES[@]}"; do run rpm "$b"; done
+[[ $WHAT == all || $WHAT == tarball ]] && run tarball archlinux:latest
 
-if [[ "$DISTRO" == "all" || "$DISTRO" == "arch" ]]; then
-    build_and_test "archlinux" "tests/docker-lab/packaging/Dockerfile.arch"
-fi
-
-echo ""
-echo "=========================================================="
-echo " [✓] ALL PACKAGE & PATH VERIFICATION TESTS PASSED! 🚀     "
-echo "=========================================================="
+if (( ${#failed[@]} )); then echo "FAILED: ${failed[*]}"; exit 1; fi
+echo "All package tests passed."

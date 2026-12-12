@@ -353,6 +353,12 @@ pub struct GeneralConfig {
     #[serde(default = "default_log_burst_limit")]
     pub log_burst_limit: u32,
 
+    /// Silently drop inbound broadcast/multicast packets (mDNS, IGMP, SSDP, router
+    /// discovery broadcasts) before the drop-log rule, so LAN chatter does not flood
+    /// kern.log. These packets are dropped by the default policy either way.
+    #[serde(default = "default_true")]
+    pub log_ignore_broadcast_multicast: bool,
+
     /// Optional path to modular drop-in configuration directory (default: conf.d adjacent to config or /etc/fwbull/conf.d)
     #[serde(default)]
     pub conf_dir: Option<PathBuf>,
@@ -367,6 +373,7 @@ impl Default for GeneralConfig {
             log_prefix: default_log_prefix(),
             log_rate_limit: default_log_rate_limit(),
             log_burst_limit: default_log_burst_limit(),
+            log_ignore_broadcast_multicast: default_true(),
             conf_dir: None,
         }
     }

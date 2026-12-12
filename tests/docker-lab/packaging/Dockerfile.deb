@@ -1,42 +1,15 @@
-FROM debian:bookworm-slim
-
+# Installs the built .deb with apt (resolves nftables) and verifies it.
+# Build from repo root after packaging/build_packages.sh:
+#   docker build --build-arg BASE=ubuntu:22.04 -f tests/docker-lab/packaging/Dockerfile.deb .
+ARG BASE=debian:bookworm-slim
+FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    nftables \
-    systemd \
-    ca-certificates \
-    curl \
-    bash \
-    procps \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /test
-
-COPY . /test/
-
-# 1. Test installation via scripts/install.sh (or .deb if available in target/debian)
-RUN if [ -f /test/target/debian/fwbull_*.deb ]; then \
-        echo "Installing .deb package..." && \
-        dpkg -i /test/target/debian/fwbull_*.deb ; \
-    else \
-        echo "Testing install.sh..." && \
-        bash /test/scripts/install.sh ; \
-    fi
-
-# 2. Verify executable path and commands
-RUN test -x /usr/sbin/fwbull && \
-    test -x /usr/local/sbin/fwbull && \
-    /usr/sbin/fwbull --version && \
-    /usr/sbin/fwbull audit
-
-# 3. Verify systemd unit files and paths
-RUN grep "ExecStart=/usr/sbin/fwbull daemon" /etc/systemd/system/fwbull.service || \
-    grep "ExecStart=/usr/sbin/fwbull daemon" /lib/systemd/system/fwbull.service
-
-# 4. Verify config file permissions
-RUN test -f /etc/fwbull/fwbull.toml && \
-    test -d /var/lib/fwbull && \
-    test -d /var/log/fwbull
-
-CMD ["/usr/sbin/fwbull", "--version"]
+COPY dist/*.deb /pkg/
+COPY tests/docker-lab/packaging/verify_install.sh /verify.sh
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends /pkg/*.deb \
+ && /verify.sh \
+ && apt-get remove -y fwbull && test ! -e /usr/sbin/fwbull && test -f /etc/fwbull/fwbull.toml \
+ && apt-get purge -y fwbull && test ! -e /etc/fwbull \
+ && echo "OK: remove/purge verified"
+CMD ["true"]

@@ -11,6 +11,9 @@ log_prefix = "fwbull-drop: "
 # Token Bucket rate-limiting for dropped packets to prevent Log-induced DoS
 log_rate_limit = "10/minute"
 log_burst_limit = 5
+# Silently drop LAN broadcast/multicast (mDNS 5353, IGMP, SSDP, router broadcasts)
+# before the log rule so it does not flood kern.log (dropped by policy either way)
+log_ignore_broadcast_multicast = true
 # Optional path to modular drop-in configuration directory (default: /etc/fwbull/conf.d or ./conf.d)
 # conf_dir = "/etc/fwbull/conf.d"
 

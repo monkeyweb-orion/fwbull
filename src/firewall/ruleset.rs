@@ -661,6 +661,14 @@ impl RulesetBuilder {
 
         // Optional logging of dropped packets with rate limiting
         if config.general.log_dropped_packets {
+            if config.general.log_ignore_broadcast_multicast {
+                writeln!(
+                    out,
+                    "        # Drop LAN broadcast/multicast noise (mDNS, IGMP, SSDP) without logging"
+                )
+                .unwrap();
+                writeln!(out, "        meta pkttype {{ broadcast, multicast }} drop").unwrap();
+            }
             writeln!(
                 out,
                 "        # Log dropped packets with rate limiting to prevent Log DoS"
@@ -1035,6 +1043,24 @@ mod tests {
             "limit rate 20/minute burst 10 packets log prefix \"drop-test: \" level warn"
         ));
         assert!(ruleset.contains("tcp flags syn limit rate 5/second burst 3 packets log prefix \"scan-test: \" level warn"));
+    }
+
+    #[test]
+    fn test_ruleset_skips_logging_broadcast_multicast_noise() {
+        let mut cfg = FwConfig::default();
+        cfg.general.log_dropped_packets = true;
+        let ruleset = RulesetBuilder::build(&cfg);
+        let noise = ruleset
+            .find("meta pkttype { broadcast, multicast } drop")
+            .expect("noise drop rule present by default");
+        let log = ruleset
+            .find("log prefix \"fwbull-drop: \"")
+            .expect("drop log rule present");
+        assert!(noise < log, "noise must be dropped before the log rule");
+
+        cfg.general.log_ignore_broadcast_multicast = false;
+        let ruleset = RulesetBuilder::build(&cfg);
+        assert!(!ruleset.contains("meta pkttype { broadcast, multicast } drop"));
     }
 
     #[test]

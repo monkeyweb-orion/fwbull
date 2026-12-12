@@ -1,31 +1,31 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later OR MIT
 set -e
 
-if [ "$1" = "configure" ]; then
-    mkdir -p /etc/fwbull /etc/fwbull/conf.d /var/lib/fwbull /var/log/fwbull
-    chmod 700 /etc/fwbull /etc/fwbull/conf.d /var/lib/fwbull /var/log/fwbull 2>/dev/null || true
-    if [ -f /etc/fwbull/fwbull.toml ]; then
-        chmod 600 /etc/fwbull/fwbull.toml 2>/dev/null || true
-    fi
+UNITS="fwbull.service fwbull-api.service"
 
-    # Create symlinks in /usr/local/sbin for backwards compatibility if needed
-    if [ -d /usr/local/sbin ] && [ -x /usr/sbin/fwbull ]; then
-        ln -sf /usr/sbin/fwbull /usr/local/sbin/fwbull 2>/dev/null || true
-        [ -x /usr/sbin/fwbulltop ] && ln -sf /usr/sbin/fwbulltop /usr/local/sbin/fwbulltop 2>/dev/null || true
-        [ -x /usr/sbin/fwbull-api ] && ln -sf /usr/sbin/fwbull-api /usr/local/sbin/fwbull-api 2>/dev/null || true
-    fi
+if [ "$1" = "configure" ]; then
+    install -d -m 0700 /etc/fwbull /etc/fwbull/conf.d /var/lib/fwbull /var/log/fwbull
+    [ -f /etc/fwbull/fwbull.toml ] && chmod 0600 /etc/fwbull/fwbull.toml
 
     if [ -d /run/systemd/system ]; then
-        systemctl daemon-reload || true
-        if command -v deb-systemd-helper >/dev/null 2>&1; then
-            deb-systemd-helper enable fwbull.service || true
-            deb-systemd-helper update-state fwbull.service || true
-        elif command -v systemctl >/dev/null 2>&1; then
-            systemctl enable fwbull.service || true
-        fi
-        if command -v systemctl >/dev/null 2>&1; then
-            systemctl restart fwbull.service 2>/dev/null || systemctl start fwbull.service 2>/dev/null || true
-        fi
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+
+    if [ -z "$2" ]; then
+        # Fresh install: a firewall must never start before the admin has
+        # reviewed the allowed ports, or it may lock them out of SSH.
+        cat <<'MSG'
+
+  fwbull installed but NOT enabled.
+  1. Review /etc/fwbull/fwbull.toml (tcp_in must include your SSH port)
+  2. Start it:  systemctl enable --now fwbull
+     (testing_mode = true rolls the rules back after 5 minutes)
+
+MSG
+    elif [ -d /run/systemd/system ]; then
+        # Upgrade: restart only what was already running, on the new binary.
+        systemctl try-restart $UNITS >/dev/null 2>&1 || true
     fi
 fi
 

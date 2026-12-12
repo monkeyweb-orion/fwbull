@@ -1,0 +1,11 @@
+# Installs the generic tarball with scripts/install.sh on a non-deb/rpm distro.
+ARG BASE=archlinux:latest
+FROM ${BASE}
+RUN pacman -Sy --noconfirm nftables && pacman -Scc --noconfirm
+COPY dist/*.tar.gz /pkg/
+RUN mkdir /src && tar -C /src --strip-components=1 -xzf /pkg/fwbull-*.tar.gz \
+ && bash /src/scripts/install.sh \
+ && /usr/sbin/fwbull --version && /usr/sbin/fwbull-report --help >/dev/null \
+ && test -f /etc/systemd/system/fwbull.service \
+ && echo "OK: tarball install verified"
+CMD ["true"]

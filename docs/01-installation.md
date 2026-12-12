@@ -74,32 +74,59 @@ You can test the binary immediately without root or firewall changes using:
 
 ## 📦 Native Package Installation (.deb / .rpm)
 
-You can install `fwbull` directly using native package managers on Debian/Ubuntu or RHEL/Fedora family systems.
+Prebuilt packages are attached to each [GitHub release](https://github.com/monkeyweb-orion/fwbull/releases) for `x86_64` and `aarch64`. The binaries are statically linked (musl), so one package covers every release of a distro family.
+
+| Distribution | Package | Tested on |
+| :--- | :--- | :--- |
+| Debian, Ubuntu, Mint, Pop!_OS | `fwbull_<ver>-1_amd64.deb` | Debian 11, 12 · Ubuntu 22.04, 24.04 |
+| Fedora, RHEL, Rocky, Alma, openSUSE | `fwbull-<ver>-1.x86_64.rpm` | Fedora · Rocky 8, 9 · openSUSE Leap 15.6 |
+| Arch (AUR) | `packaging/arch/PKGBUILD` | built from source |
+| Any other systemd distro | `fwbull-<ver>-<target>.tar.gz` | Arch Linux |
 
 ### Debian / Ubuntu (`.deb`)
 ```bash
-# Install via dpkg or apt
-sudo dpkg -i fwbull_0.1.0-1_amd64.deb
-# or
-sudo apt install ./fwbull_0.1.0-1_amd64.deb
+sudo apt install ./fwbull_0.1.0-1_amd64.deb    # pulls in nftables
 ```
 
-### RHEL / Rocky Linux / AlmaLinux / Fedora (`.rpm`)
+### Fedora / RHEL / Rocky / AlmaLinux (`.rpm`)
 ```bash
-# Install via dnf or rpm
 sudo dnf install ./fwbull-0.1.0-1.x86_64.rpm
-# or
-sudo rpm -i fwbull-0.1.0-1.x86_64.rpm
 ```
+
+### openSUSE (`.rpm`)
+```bash
+sudo zypper install --allow-unsigned-rpm ./fwbull-0.1.0-1.x86_64.rpm
+```
+
+### Generic tarball
+```bash
+tar xzf fwbull-0.1.0-x86_64-unknown-linux-musl.tar.gz
+cd fwbull-0.1.0-x86_64-unknown-linux-musl && sudo ./scripts/install.sh
+```
+
+### After installing a package
+
+The package does **not** enable or start the firewall: starting it with the wrong `tcp_in` could lock you out of SSH. Review the config first:
+
+```bash
+sudoedit /etc/fwbull/fwbull.toml        # make sure tcp_in includes your SSH port
+sudo systemctl enable --now fwbull      # testing_mode = true rolls back after 5 minutes
+```
+
+On upgrade, running services are restarted on the new binary and `/etc/fwbull/fwbull.toml` is kept (`.dpkg-dist` / `.rpmnew` holds the new default). `apt purge fwbull` also removes `/etc/fwbull`, `/var/lib/fwbull` and `/var/log/fwbull`.
 
 ### Building Packages Locally
 ```bash
-# Install packaging tools
 cargo install cargo-deb cargo-generate-rpm
+rustup target add x86_64-unknown-linux-musl
 
-# Generate all packages and shell completions
-bash packaging/build_packages.sh
+packaging/build_packages.sh                                 # x86_64 → dist/
+CARGO=cross packaging/build_packages.sh --target aarch64-unknown-linux-musl
+
+tests/docker-lab/packaging/test_packages.sh                 # install-test on distro images
 ```
+
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which builds, install-tests and publishes the packages. The tag must match the version in `Cargo.toml`; `packaging/rpm/fwbull.spec` and `packaging/arch/PKGBUILD` must carry the same version (the build script refuses otherwise).
 
 ---
 

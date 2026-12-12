@@ -19,6 +19,9 @@ Enables kernel logging for dropped incoming packets.
 .B log_prefix \fR(\fIstring\fR, default: \fB"fwbull-drop: "\fR)
 Syslog / journald prefix attached to dropped packet log lines.
 .TP
+.B log_ignore_broadcast_multicast \fR(\fIboolean\fR, default: \fBtrue\fR)
+Silently drops inbound broadcast/multicast packets (mDNS, IGMP, SSDP, router broadcasts) before the drop-log rule, so LAN noise does not flood the kernel log. Such packets are dropped by the default policy either way.
+.TP
 .B conf_dir \fR(\fIstring\fR, optional)
 Custom directory path for modular configuration fragments (*.toml). When omitted, fwbull checks CLI \fB\-\-conf\-dir\fR, then \fIconf.d\fR relative to the main configuration file, and finally \fI/etc/fwbull/conf.d\fR.
 

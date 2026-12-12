@@ -1,25 +1,13 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later OR MIT
 set -e
 
-if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
-    if [ -d /run/systemd/system ]; then
-        if command -v deb-systemd-invoke >/dev/null 2>&1; then
-            deb-systemd-invoke stop fwbull.service fwbull-api.service 2>/dev/null || true
-        elif command -v systemctl >/dev/null 2>&1; then
-            systemctl stop fwbull.service fwbull-api.service 2>/dev/null || true
-        fi
-        if command -v deb-systemd-helper >/dev/null 2>&1; then
-            deb-systemd-helper mask fwbull.service fwbull-api.service 2>/dev/null || true
-        elif command -v systemctl >/dev/null 2>&1; then
-            systemctl disable fwbull.service fwbull-api.service 2>/dev/null || true
-        fi
-    fi
-elif [ "$1" = "upgrade" ]; then
-    if [ -d /run/systemd/system ]; then
-        if command -v systemctl >/dev/null 2>&1; then
-            systemctl stop fwbull.service fwbull-api.service 2>/dev/null || true
-        fi
-    fi
+UNITS="fwbull-api.service fwbull.service"
+TIMERS="fwbull-report-daily.timer fwbull-report-weekly.timer fwbull-report-monthly.timer fwbull-report-semiannual.timer fwbull-report-annual.timer"
+
+# On upgrade the daemon keeps running; postinst try-restarts it afterwards.
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+    systemctl disable --now $TIMERS $UNITS >/dev/null 2>&1 || true
 fi
 
 exit 0

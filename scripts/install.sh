@@ -35,11 +35,11 @@ elif [[ -f "$SCRIPT_DIR/Cargo.toml" ]]; then
         echo "[-] Error: cargo not found in PATH." >&2
         exit 1
     fi
-elif [[ -f "./fwbull" ]]; then
-    BIN_SRC="./fwbull"
-    TOP_BIN_SRC="./fwbulltop"
-    API_BIN_SRC="./fwbull-api"
-    REPORT_BIN_SRC="./fwbull-report"
+elif [[ -f "$SCRIPT_DIR/fwbull" ]]; then
+    BIN_SRC="$SCRIPT_DIR/fwbull"
+    TOP_BIN_SRC="$SCRIPT_DIR/fwbulltop"
+    API_BIN_SRC="$SCRIPT_DIR/fwbull-api"
+    REPORT_BIN_SRC="$SCRIPT_DIR/fwbull-report"
 else
     echo "[-] Error: no binary or source tree found." >&2
     exit 1
@@ -135,8 +135,8 @@ if [[ -d /etc/systemd/system ]]; then
         fi
     done
     if command -v systemctl &>/dev/null; then
-        systemctl daemon-reload
         if [[ -d /run/systemd/system ]]; then
+            systemctl daemon-reload
             echo "[*] Enabling and starting fwbull.service..."
             systemctl enable --now fwbull.service || true
             echo "[+] fwbull.service enabled and active."

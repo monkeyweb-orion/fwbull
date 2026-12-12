@@ -53,17 +53,18 @@ cargo build --release
 
 #### Option 1: Native Packages (.deb / .rpm)
 
-```bash
-# Debian / Ubuntu
-sudo dpkg -i fwbull_0.1.0-1_amd64.deb
-# or
-sudo apt install ./fwbull_0.1.0-1_amd64.deb
+Download from the [releases page](https://github.com/monkeyweb-orion/fwbull/releases) (static binaries, x86_64 and aarch64):
 
-# RHEL / Rocky Linux / Fedora / AlmaLinux
-sudo dnf install ./fwbull-0.1.0-1.x86_64.rpm
-# or
-sudo rpm -i fwbull-0.1.0-1.x86_64.rpm
+```bash
+sudo apt install ./fwbull_0.1.0-1_amd64.deb      # Debian / Ubuntu
+sudo dnf install ./fwbull-0.1.0-1.x86_64.rpm     # Fedora / RHEL / Rocky / Alma
+sudo zypper install --allow-unsigned-rpm ./fwbull-0.1.0-1.x86_64.rpm   # openSUSE
+
+# The package does not start the firewall. Check tcp_in, then:
+sudo systemctl enable --now fwbull
 ```
+
+Other distros: use the `.tar.gz` (`sudo ./scripts/install.sh`) or `packaging/arch/PKGBUILD`. See [docs/01-installation.md](docs/01-installation.md).
 
 #### Option 2: Script Installer (Source Build)
 
@@ -71,14 +72,12 @@ sudo rpm -i fwbull-0.1.0-1.x86_64.rpm
 sudo bash scripts/install.sh
 ```
 
-#### Building Packages (.deb & .rpm)
+#### Building Packages
 
 ```bash
-# Install packaging tools
 cargo install cargo-deb cargo-generate-rpm
-
-# Build all packages with completions
-bash packaging/build_packages.sh
+packaging/build_packages.sh                 # .deb, .rpm and .tar.gz in dist/
+tests/docker-lab/packaging/test_packages.sh # install-test on Debian, Ubuntu, Fedora, Rocky, openSUSE, Arch
 ```
 
 ### Uninstallation

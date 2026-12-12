@@ -43,6 +43,7 @@ log_prefix = "fwbull-drop: "
 | `testing_timeout_secs` | `integer` | `300` | Rollback duration in seconds (300s = 5 minutes). |
 | `log_dropped_packets` | `boolean` | `true` | Emits kernel log messages when unpermitted packets hit the drop rule. |
 | `log_prefix` | `string` | `"fwbull-drop: "` | Prefix appended to dropped packet log messages in `journald` and `/var/log/kern.log`. |
+| `log_ignore_broadcast_multicast` | `boolean` | `true` | Silently drops inbound broadcast/multicast packets (mDNS, IGMP, SSDP, router discovery broadcasts) before the log rule, keeping `kern.log` free of LAN noise. These packets are dropped by the default policy either way; only logging changes. |
 | `conf_dir` | `string` | `None` | Optional custom path for modular configuration fragments (`*.toml`). When omitted, defaults to CLI `--conf-dir`, then `conf.d` adjacent to the main config, or `/etc/fwbull/conf.d`. |
 
 ---

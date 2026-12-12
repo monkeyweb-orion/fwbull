@@ -1,40 +1,12 @@
-FROM fedora:latest
-
-RUN dnf install -y \
-    nftables \
-    systemd \
-    rpm-build \
-    bash \
-    procps-ng \
-    ca-certificates \
-    && dnf clean all
-
-WORKDIR /test
-
-COPY . /test/
-
-# 1. Test installation via scripts/install.sh (or rpm if available)
-RUN if ls /test/target/generate-rpm/*.rpm 1> /dev/null 2>&1; then \
-        echo "Installing RPM package..." && \
-        rpm -ivh /test/target/generate-rpm/*.rpm ; \
-    else \
-        echo "Testing install.sh..." && \
-        bash /test/scripts/install.sh ; \
-    fi
-
-# 2. Verify executable path and commands
-RUN test -x /usr/sbin/fwbull && \
-    test -x /usr/local/sbin/fwbull && \
-    /usr/sbin/fwbull --version && \
-    /usr/sbin/fwbull audit
-
-# 3. Verify systemd unit files and paths
-RUN grep "ExecStart=/usr/sbin/fwbull daemon" /etc/systemd/system/fwbull.service || \
-    grep "ExecStart=/usr/sbin/fwbull daemon" /usr/lib/systemd/system/fwbull.service
-
-# 4. Verify config file permissions
-RUN test -f /etc/fwbull/fwbull.toml && \
-    test -d /var/lib/fwbull && \
-    test -d /var/log/fwbull
-
-CMD ["/usr/sbin/fwbull", "--version"]
+# Installs the built .rpm with dnf/zypper (resolves nftables) and verifies it.
+#   docker build --build-arg BASE=rockylinux:9 -f tests/docker-lab/packaging/Dockerfile.rpm .
+ARG BASE=fedora:latest
+FROM ${BASE}
+COPY dist/*.rpm /pkg/
+COPY tests/docker-lab/packaging/verify_install.sh /verify.sh
+RUN if command -v dnf >/dev/null; then dnf install -y /pkg/*.rpm; \
+    else zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm /pkg/*.rpm; fi \
+ && /verify.sh \
+ && rpm -e fwbull && test ! -e /usr/sbin/fwbull \
+ && echo "OK: removal verified"
+CMD ["true"]

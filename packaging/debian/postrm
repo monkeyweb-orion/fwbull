@@ -1,26 +1,19 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later OR MIT
 set -e
 
-if [ "$1" = "remove" ] || [ "$1" = "upgrade" ]; then
-    if [ -d /run/systemd/system ]; then
-        systemctl daemon-reload 2>/dev/null || true
-    fi
-elif [ "$1" = "purge" ]; then
-    if [ -d /run/systemd/system ]; then
-        if command -v deb-systemd-helper >/dev/null 2>&1; then
-            deb-systemd-helper purge fwbull.service fwbull-api.service 2>/dev/null || true
-            deb-systemd-helper unmask fwbull.service fwbull-api.service 2>/dev/null || true
+case "$1" in
+    remove)
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload >/dev/null 2>&1 || true
+            systemctl reset-failed 'fwbull*' >/dev/null 2>&1 || true
         fi
-        systemctl daemon-reload 2>/dev/null || true
-        systemctl reset-failed 2>/dev/null || true
-    fi
-    rm -rf /etc/fwbull /var/lib/fwbull /var/log/fwbull /run/fwbull 2>/dev/null || true
-    # Remove backwards compatibility symlinks if they exist and point to fwbull
-    for link in /usr/local/sbin/fwbull /usr/local/sbin/fwbulltop /usr/local/sbin/fwbull-api; do
-        if [ -L "$link" ]; then
-            rm -f "$link" 2>/dev/null || true
-        fi
-    done
-fi
+        ;;
+    purge)
+        # dpkg removes the conffile itself; this drops runtime state,
+        # conf.d fragments and logs that the admin created.
+        rm -rf /etc/fwbull /var/lib/fwbull /var/log/fwbull /run/fwbull
+        ;;
+esac
 
 exit 0

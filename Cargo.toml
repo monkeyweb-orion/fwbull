@@ -5,6 +5,9 @@ edition = "2021"
 authors = ["Fernando Rodrigues <fernando@monkey.eng.br>"]
 description = "High-performance, resource-efficient host firewall for Linux using nftables"
 license = "GPL-3.0-or-later OR MIT"
+homepage = "https://github.com/monkeyweb-orion/fwbull"
+repository = "https://github.com/monkeyweb-orion/fwbull"
+readme = "README.md"
 default-run = "fwbull"
 
 [dependencies]
@@ -60,44 +63,61 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# Packaging. Build with packaging/build_packages.sh, which produces static (musl)
+# binaries so a single .deb / .rpm runs on every supported distro release.
 [package.metadata.deb]
 maintainer = "fwbull team <info@fwbull.org>"
 copyright = "2026, fwbull team"
-license-file = ["README.md", "0"]
-depends = "$auto, nftables, systemd"
+license-file = ["LICENSE", "0"]
+extended-description = """\
+fwbull is a host firewall and login-failure daemon written in Rust. It drives \
+nftables with atomic rule updates and O(1) set lookups, and adds port auditing, \
+GeoIP and threat-intel blocking, scheduled reports and a REST API."""
+depends = "nftables"
+recommends = "systemd"
 section = "admin"
 priority = "optional"
 features = ["tui"]
+maintainer-scripts = "packaging/debian"
 assets = [
     ["target/release/fwbull", "usr/sbin/fwbull", "755"],
     ["target/release/fwbulltop", "usr/sbin/fwbulltop", "755"],
     ["target/release/fwbull-api", "usr/sbin/fwbull-api", "755"],
     ["target/release/fwbull-report", "usr/sbin/fwbull-report", "755"],
-    ["fwbull.toml", "etc/fwbull/fwbull.toml", "644"],
-    ["systemd/fwbull.service", "lib/systemd/system/fwbull.service", "644"],
-    ["systemd/fwbull-api.service", "lib/systemd/system/fwbull-api.service", "644"],
-    ["systemd/fwbull-report@.service", "lib/systemd/system/fwbull-report@.service", "644"],
-    ["systemd/fwbull-report-daily.timer", "lib/systemd/system/fwbull-report-daily.timer", "644"],
-    ["systemd/fwbull-report-weekly.timer", "lib/systemd/system/fwbull-report-weekly.timer", "644"],
-    ["systemd/fwbull-report-monthly.timer", "lib/systemd/system/fwbull-report-monthly.timer", "644"],
-    ["systemd/fwbull-report-semiannual.timer", "lib/systemd/system/fwbull-report-semiannual.timer", "644"],
-    ["systemd/fwbull-report-annual.timer", "lib/systemd/system/fwbull-report-annual.timer", "644"],
+    ["fwbull.toml", "etc/fwbull/fwbull.toml", "600"],
+    ["systemd/fwbull.service", "usr/lib/systemd/system/fwbull.service", "644"],
+    ["systemd/fwbull-api.service", "usr/lib/systemd/system/fwbull-api.service", "644"],
+    ["systemd/fwbull-report@.service", "usr/lib/systemd/system/fwbull-report@.service", "644"],
+    ["systemd/fwbull-report-daily.timer", "usr/lib/systemd/system/fwbull-report-daily.timer", "644"],
+    ["systemd/fwbull-report-weekly.timer", "usr/lib/systemd/system/fwbull-report-weekly.timer", "644"],
+    ["systemd/fwbull-report-monthly.timer", "usr/lib/systemd/system/fwbull-report-monthly.timer", "644"],
+    ["systemd/fwbull-report-semiannual.timer", "usr/lib/systemd/system/fwbull-report-semiannual.timer", "644"],
+    ["systemd/fwbull-report-annual.timer", "usr/lib/systemd/system/fwbull-report-annual.timer", "644"],
     ["man/fwbull.8", "usr/share/man/man8/fwbull.8", "644"],
     ["man/fwbull-report.8", "usr/share/man/man8/fwbull-report.8", "644"],
     ["man/fwbull.toml.5", "usr/share/man/man5/fwbull.toml.5", "644"],
     ["target/completions/fwbull.bash", "usr/share/bash-completion/completions/fwbull", "644"],
     ["target/completions/_fwbull", "usr/share/zsh/vendor-completions/_fwbull", "644"],
     ["target/completions/fwbull.fish", "usr/share/fish/vendor_completions.d/fwbull.fish", "644"],
+    ["README.md", "usr/share/doc/fwbull/README.md", "644"],
+    ["examples/conf.d/*", "usr/share/doc/fwbull/examples/conf.d/", "644"],
+    ["examples/profiles/*", "usr/share/doc/fwbull/examples/profiles/", "644"],
 ]
-maintainer-scripts = "packaging/debian"
 
 [package.metadata.generate-rpm]
+summary = "High-performance host firewall and LFD daemon using nftables"
+license = "GPL-3.0-or-later OR MIT"
+url = "https://github.com/monkeyweb-orion/fwbull"
+auto-req = "no"
+post_install_script = "packaging/rpm/scripts/post_install.sh"
+pre_uninstall_script = "packaging/rpm/scripts/pre_uninstall.sh"
+post_uninstall_script = "packaging/rpm/scripts/post_uninstall.sh"
 assets = [
     { source = "target/release/fwbull", dest = "/usr/sbin/fwbull", mode = "755" },
     { source = "target/release/fwbulltop", dest = "/usr/sbin/fwbulltop", mode = "755" },
     { source = "target/release/fwbull-api", dest = "/usr/sbin/fwbull-api", mode = "755" },
     { source = "target/release/fwbull-report", dest = "/usr/sbin/fwbull-report", mode = "755" },
-    { source = "fwbull.toml", dest = "/etc/fwbull/fwbull.toml", mode = "644", config = true },
+    { source = "fwbull.toml", dest = "/etc/fwbull/fwbull.toml", mode = "600", config = "noreplace" },
     { source = "systemd/fwbull.service", dest = "/usr/lib/systemd/system/fwbull.service", mode = "644" },
     { source = "systemd/fwbull-api.service", dest = "/usr/lib/systemd/system/fwbull-api.service", mode = "644" },
     { source = "systemd/fwbull-report@.service", dest = "/usr/lib/systemd/system/fwbull-report@.service", mode = "644" },
@@ -106,10 +126,17 @@ assets = [
     { source = "systemd/fwbull-report-monthly.timer", dest = "/usr/lib/systemd/system/fwbull-report-monthly.timer", mode = "644" },
     { source = "systemd/fwbull-report-semiannual.timer", dest = "/usr/lib/systemd/system/fwbull-report-semiannual.timer", mode = "644" },
     { source = "systemd/fwbull-report-annual.timer", dest = "/usr/lib/systemd/system/fwbull-report-annual.timer", mode = "644" },
-    { source = "man/fwbull.8", dest = "/usr/share/man/man8/fwbull.8", mode = "644" },
-    { source = "man/fwbull-report.8", dest = "/usr/share/man/man8/fwbull-report.8", mode = "644" },
-    { source = "man/fwbull.toml.5", dest = "/usr/share/man/man5/fwbull.toml.5", mode = "644" },
+    { source = "man/fwbull.8", dest = "/usr/share/man/man8/fwbull.8", mode = "644", doc = true },
+    { source = "man/fwbull-report.8", dest = "/usr/share/man/man8/fwbull-report.8", mode = "644", doc = true },
+    { source = "man/fwbull.toml.5", dest = "/usr/share/man/man5/fwbull.toml.5", mode = "644", doc = true },
     { source = "target/completions/fwbull.bash", dest = "/usr/share/bash-completion/completions/fwbull", mode = "644" },
     { source = "target/completions/_fwbull", dest = "/usr/share/zsh/site-functions/_fwbull", mode = "644" },
     { source = "target/completions/fwbull.fish", dest = "/usr/share/fish/vendor_completions.d/fwbull.fish", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/fwbull/LICENSE", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/fwbull/README.md", mode = "644", doc = true },
+    { source = "examples/conf.d/*", dest = "/usr/share/doc/fwbull/examples/conf.d/", mode = "644", doc = true },
+    { source = "examples/profiles/*", dest = "/usr/share/doc/fwbull/examples/profiles/", mode = "644", doc = true },
 ]
+
+[package.metadata.generate-rpm.requires]
+nftables = "*"
