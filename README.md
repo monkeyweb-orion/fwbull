@@ -220,7 +220,6 @@ Copyright (C) 2026 Fernando Rodrigues <fernando@monkey.eng.br>
 This project is dual-licensed under:
 - **MIT License** ([LICENSE](LICENSE))
 - **GNU General Public License v3.0 or later (GPL-3.0-or-later)** ([LICENSE](LICENSE))
-- **Apache License 2.0**
 
 All Rust source files carry the standardized SPDX identifier `GPL-3.0-or-later OR MIT`. See [LICENSE](LICENSE) for the full license terms.
 
